@@ -85,6 +85,9 @@ export interface PlanItem {
   started_at?: string | null
   completed_at?: string | null
   result_note?: string | null
+  // 캘린더 — 여러 날 일정의 마지막 날('YYYY-MM-DD')과 종료 시간('HH:MM')
+  end_date?: string | null
+  end_time?: string | null
   created_at: string
   updated_at: string
 }

@@ -146,8 +146,10 @@ export function ControlBoard() {
         if (doneToday) g.done.push(item)
         continue
       }
+      // 여러 날 일정은 기간 안에 있으면 오늘 일로 본다
+      const spansToday = item.period_key < today && !!item.end_date && item.end_date >= today
       if (item.level === 'todo') g.memo.push(item)
-      else if (item.period_key === today) g.today.push(item)
+      else if (item.period_key === today || spansToday) g.today.push(item)
       else if (item.period_key < today) g.overdue.push(item)
       else g.upcoming.push(item)
     }
