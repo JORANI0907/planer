@@ -4,15 +4,15 @@ import React, { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
-  Home, User, Rocket, Map, Brain, RefreshCw, Target, StickyNote,
+  Home, User, Rocket, Map, Brain, RefreshCw, Target,
   ShoppingCart, LayoutGrid, Dumbbell, MoreHorizontal, X, Settings, Check,
 } from 'lucide-react'
 
 // 탭 2계열(전략축/일정축) 정리. 그룹 순서·라벨은 GROUP_ORDER/GROUP_LABELS 로 렌더.
 type NavGroup = 'home' | 'strategy' | 'schedule' | 'tools'
 const ALL_NAV_ITEMS: { href: string; label: string; icon: React.ReactNode; group: NavGroup }[] = [
-  { href: '/', label: '대시보드', icon: <Home size={20} />, group: 'home' },
-  { href: '/memo', label: '메모장', icon: <StickyNote size={20} />, group: 'home' },
+  // 작업 통제 = 대시보드 + 메모장 통합 (전·중·후)
+  { href: '/', label: '작업 통제', icon: <Home size={20} />, group: 'home' },
   // 전략축: 큰그림(장기계획) → 세부전략(+실행항목)
   { href: '/decade', label: '장기계획', icon: <Rocket size={20} />, group: 'strategy' },
   { href: '/strategy', label: '세부전략', icon: <Target size={20} />, group: 'strategy' },
@@ -35,8 +35,8 @@ const GROUP_LABELS: Record<NavGroup, string | null> = {
   tools: '도구',
 }
 
-// 모바일 하단 탭 기본 4개: 대시보드 · 메모장 · 세부전략 · 세부일정
-const DEFAULT_BOTTOM_HREFS = ['/', '/memo', '/strategy', '/flowmap-v2']
+// 모바일 하단 탭 기본 4개: 작업 통제 · 장기계획 · 세부전략 · 세부일정 (메모장은 작업 통제로 통합)
+const DEFAULT_BOTTOM_HREFS = ['/', '/decade', '/strategy', '/flowmap-v2']
 // 키 버전을 올리면 예전에 저장된 탭 구성(삭제된 /flowmap 등)을 무시하고 새 기본값을 쓴다
 const STORAGE_KEY = 'planner-bottom-nav-hrefs-v2'
 

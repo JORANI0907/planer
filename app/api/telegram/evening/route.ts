@@ -21,7 +21,31 @@ export async function GET(req: Request) {
 
   const list = items ?? []
 
-  let text = `🌙 <b>JORANI 저녁 브리핑</b>\n`
+  // 오늘 마감 요약 (작업 통제의 "후")
+  const todayKey = formatDateKey(getKSTDate(0))
+  const { data: todayItems } = await supabase
+    .from('plan_items')
+    .select('title,status')
+    .eq('level', 'daily')
+    .eq('period_key', todayKey)
+    .order('sort_order')
+  const todayList = todayItems ?? []
+  const doneCount = todayList.filter(i => i.status === 'completed').length
+  const unfinished = todayList.filter(i => i.status !== 'completed')
+
+  let text = `🌙 <b>JORANI 저녁 브리핑</b>\n\n`
+  if (todayList.length > 0) {
+    const rate = Math.round((doneCount / todayList.length) * 100)
+    text += `✅ <b>오늘 마감</b>: ${doneCount}/${todayList.length} 완료 (${rate}%)\n`
+    if (unfinished.length > 0) {
+      unfinished.slice(0, 10).forEach(item => {
+        text += `${item.status === 'in_progress' ? '🔵' : '⬜'} ${item.title}\n`
+      })
+      if (unfinished.length > 10) text += `…외 ${unfinished.length - 10}개\n`
+      text += `→ 플래너 "후"에서 내일로 넘기거나 정리하세요\n`
+    }
+    text += `\n`
+  }
   text += `📅 내일: ${label}\n\n`
 
   if (list.length === 0) {
