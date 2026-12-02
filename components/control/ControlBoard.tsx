@@ -86,7 +86,7 @@ function Empty({ children }: { children: React.ReactNode }) {
   )
 }
 
-// ─── 통제 보드 ────────────────────────────────────────────────
+// ─── 업무현황 보드 ────────────────────────────────────────────────
 export function ControlBoard() {
   const [pool, setPool] = useState<PlanItem[]>([])
   const [schemaReady, setSchemaReady] = useState(true)

@@ -29,7 +29,7 @@ export interface ControlPool {
   schemaReady: boolean
 }
 
-// 통제 페이지에 필요한 항목을 한 번에 모은다 (분류는 화면에서 수행)
+// 업무현황 페이지에 필요한 항목을 한 번에 모은다 (분류는 화면에서 수행)
 export async function fetchControlPool(today: string): Promise<ControlPool> {
   const [range, memo, doing, doneToday] = await Promise.all([
     supabase.from('plan_items').select('*').eq('level', 'daily')

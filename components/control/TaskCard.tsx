@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { Play, Pause, Check, RotateCcw, ChevronDown, ChevronUp, Trash2, Clock, StickyNote, CalendarDays } from 'lucide-react'
 import type { PlanItem } from '@/lib/types'
 import { SubTaskPanel } from '@/components/SubTaskPanel'
+import { AutoTextarea } from '@/components/ui/AutoTextarea'
 
 export type Zone = 'before' | 'doing' | 'after'
 
@@ -82,12 +83,12 @@ function EditPanel({ item, today, actions, zone }: { item: PlanItem; today: stri
   return (
     <div className="border-t border-gray-100">
       <div className="px-3 pt-3 space-y-2">
-        <input
+        <AutoTextarea
           value={title}
-          onChange={e => setTitle(e.target.value)}
+          onChange={setTitle}
+          onSubmit={saveTitle}
           onBlur={saveTitle}
-          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-          className="w-full text-sm border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-300"
+          className="text-sm leading-relaxed border border-gray-200 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-blue-300"
         />
         <div className="flex items-center gap-1.5 flex-wrap">
           <label className={chip}>
@@ -175,7 +176,7 @@ export function TaskCard({ item, zone, today, now, actions, dragHandle }: {
             <Check size={12} className="text-white" strokeWidth={3} />
           </span>
           <div className="flex-1 min-w-0">
-            <p className="text-sm text-gray-500 line-through break-words leading-snug">{item.title}</p>
+            <p className="text-sm text-gray-500 line-through whitespace-pre-wrap break-words leading-snug">{item.title}</p>
             {item.completed_at && (
               <p className="text-[10px] text-gray-400 mt-0.5">{formatClock(item.completed_at)} 완료</p>
             )}
@@ -207,7 +208,7 @@ export function TaskCard({ item, zone, today, now, actions, dragHandle }: {
       <div className="rounded-2xl border border-blue-200 bg-white shadow-sm overflow-hidden">
         <div className="flex items-start gap-2 px-3 py-3">
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-gray-900 break-words leading-snug">{item.title}</p>
+            <p className="text-sm font-semibold text-gray-900 whitespace-pre-wrap break-words leading-snug">{item.title}</p>
             <div className="flex items-center gap-1.5 mt-1 flex-wrap">
               {item.started_at && (
                 <span className="text-[10px] font-medium text-blue-600">{formatElapsed(item.started_at, now)}</span>
@@ -250,7 +251,7 @@ export function TaskCard({ item, zone, today, now, actions, dragHandle }: {
           <Play size={13} fill="currentColor" />
         </button>
         <div className="flex-1 min-w-0 pt-1">
-          <p className="text-sm font-medium text-gray-800 break-words leading-snug">{item.title}</p>
+          <p className="text-sm font-medium text-gray-800 whitespace-pre-wrap break-words leading-snug">{item.title}</p>
           <div className="flex items-center gap-1.5 mt-1 flex-wrap empty:hidden">
             <Badges item={item} today={today} />
           </div>

@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: '인생 플래너',
     short_name: '플래너',
-    description: '작업 통제 · 캘린더 · 장기계획',
+    description: '업무현황 · 캘린더 · 장기계획',
     start_url: '/',
     display: 'standalone',
     background_color: '#f9fafb',

@@ -21,7 +21,7 @@ export async function GET(req: Request) {
 
   const list = items ?? []
 
-  // 오늘 마감 요약 (작업 통제의 "후")
+  // 오늘 마감 요약 (업무현황의 "후")
   const todayKey = formatDateKey(getKSTDate(0))
   const { data: todayItems } = await supabase
     .from('plan_items')
@@ -42,7 +42,7 @@ export async function GET(req: Request) {
         text += `${item.status === 'in_progress' ? '🔵' : '⬜'} ${item.title}\n`
       })
       if (unfinished.length > 10) text += `…외 ${unfinished.length - 10}개\n`
-      text += `→ 플래너 "후"에서 내일로 넘기거나 정리하세요\n`
+      text += `→ 업무현황 "후"에서 내일로 넘기거나 정리하세요\n`
     }
     text += `\n`
   }

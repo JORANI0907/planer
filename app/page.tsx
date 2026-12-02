@@ -7,7 +7,7 @@ import { ControlBoard } from '@/components/control/ControlBoard'
 
 const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토']
 
-// 작업 통제 — 대시보드 + 메모장을 합친 전·중·후 보드
+// 업무현황 — 대시보드 + 메모장을 합친 전·중·후 보드
 export default function ControlPage() {
   const today = new Date()
 
@@ -18,7 +18,7 @@ export default function ControlPage() {
           <p className="text-sm text-gray-400 mb-1">
             {getCurrentYear()}년 {getCurrentMonth()}월 {today.getDate()}일 {DAY_NAMES[today.getDay()]}요일 · {getCurrentQuarter()}분기
           </p>
-          <h1 className="text-2xl font-bold text-gray-900">작업 통제</h1>
+          <h1 className="text-2xl font-bold text-gray-900">업무현황</h1>
         </div>
         <Link
           href="/calendar"

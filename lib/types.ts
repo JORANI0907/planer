@@ -81,7 +81,7 @@ export interface PlanItem {
   routine_task_id?: string | null
   scheduled_time?: string | null  // 'HH:MM' 형식, daily 항목에만 사용
   strategy_node_id?: string | null // 세부전략(전략/마일스톤)에서 투입/귀속된 항목
-  // 작업 통제(전·중·후) — 시각은 DB 트리거(plan_items_lifecycle)가 기록
+  // 업무현황(전·중·후) — 시각은 DB 트리거(plan_items_lifecycle)가 기록
   started_at?: string | null
   completed_at?: string | null
   result_note?: string | null

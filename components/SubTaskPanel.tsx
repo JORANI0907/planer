@@ -1,11 +1,12 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, useSortable, arrayMove } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { getTasksForItem, createTask, updateTask, deleteTask } from '@/lib/api'
 import type { PlanItemTask } from '@/lib/types'
+import { AutoTextarea } from '@/components/ui/AutoTextarea'
 
 export function SortableRow({ id, children }: { id: string; children: (handle: React.ReactNode) => React.ReactNode }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
@@ -33,17 +34,12 @@ export function SubTaskPanel({ itemId, autoFocus = true }: { itemId: string; aut
   const [newTitle, setNewTitle] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!loaded) {
       getTasksForItem(itemId).then(t => { setTasks(t); setLoaded(true) })
     }
   }, [loaded, itemId])
-
-  useEffect(() => {
-    if (autoFocus) setTimeout(() => inputRef.current?.focus(), 100)
-  }, [autoFocus])
 
   const taskSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -74,6 +70,12 @@ export function SubTaskPanel({ itemId, autoFocus = true }: { itemId: string; aut
     setEditingId(null)
   }
 
+  const finishEdit = (task: PlanItemTask) => {
+    const t = editTitle.trim()
+    if (t && t !== task.title) handleTaskRename(task.id, t)
+    else setEditingId(null)
+  }
+
   const handleTaskDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event
     if (!over || active.id === over.id) return
@@ -100,11 +102,11 @@ export function SubTaskPanel({ itemId, autoFocus = true }: { itemId: string; aut
             {tasks.map(task => (
               <SortableRow key={task.id} id={task.id}>
                 {(handle) => (
-                  <div className="group flex items-center gap-2">
+                  <div className="group flex items-start gap-2">
                     {handle}
                     <button
                       onClick={() => handleToggle(task)}
-                      className={`w-4 h-4 rounded border-2 flex-shrink-0 flex items-center justify-center transition-all ${
+                      className={`w-4 h-4 mt-0.5 rounded border-2 flex-shrink-0 flex items-center justify-center transition-all ${
                         task.is_completed ? 'bg-gray-500 border-gray-500' : 'border-gray-300 hover:border-gray-600'
                       }`}
                     >
@@ -115,27 +117,17 @@ export function SubTaskPanel({ itemId, autoFocus = true }: { itemId: string; aut
                       )}
                     </button>
                     {editingId === task.id ? (
-                      <input
+                      <AutoTextarea
                         autoFocus
                         value={editTitle}
-                        onChange={e => setEditTitle(e.target.value)}
-                        onBlur={() => {
-                          const t = editTitle.trim()
-                          if (t && t !== task.title) handleTaskRename(task.id, t)
-                          else setEditingId(null)
-                        }}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            const t = editTitle.trim()
-                            if (t && t !== task.title) handleTaskRename(task.id, t)
-                            else setEditingId(null)
-                          }
-                          if (e.key === 'Escape') setEditingId(null)
-                        }}
-                        className="flex-1 text-xs border border-blue-300 rounded px-1.5 py-0.5 focus:outline-none bg-white"
+                        onChange={setEditTitle}
+                        onSubmit={() => finishEdit(task)}
+                        onBlur={() => finishEdit(task)}
+                        onCancel={() => setEditingId(null)}
+                        className="flex-1 text-xs leading-relaxed border border-blue-300 rounded px-1.5 py-0.5 bg-white"
                       />
                     ) : (
-                      <span className={`flex-1 text-xs ${task.is_completed ? 'line-through text-gray-400' : 'text-gray-700'}`}>
+                      <span className={`flex-1 min-w-0 text-xs leading-relaxed whitespace-pre-wrap break-words ${task.is_completed ? 'line-through text-gray-400' : 'text-gray-700'}`}>
                         {task.title}
                       </span>
                     )}
@@ -157,14 +149,14 @@ export function SubTaskPanel({ itemId, autoFocus = true }: { itemId: string; aut
         </DndContext>
       </div>
 
-      <div className="flex gap-1.5">
-        <input
-          ref={inputRef}
+      <div className="flex items-end gap-1.5">
+        <AutoTextarea
+          autoFocus={autoFocus}
           value={newTitle}
-          onChange={e => setNewTitle(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') handleAdd() }}
-          placeholder="세부 내용 입력 후 Enter..."
-          className="flex-1 text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-blue-300 bg-white"
+          onChange={setNewTitle}
+          onSubmit={handleAdd}
+          placeholder="세부 내용 입력 (여러 줄 가능)"
+          className="flex-1 text-xs leading-relaxed border border-gray-200 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-blue-300 bg-white"
         />
         <button
           onClick={handleAdd}
