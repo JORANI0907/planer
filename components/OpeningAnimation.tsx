@@ -7,8 +7,8 @@ export function OpeningAnimation() {
   const [phase, setPhase] = useState<'enter' | 'burst' | 'exit' | 'done'>('enter')
 
   useEffect(() => {
-    // 이미 본 경우 스킵
-    if (sessionStorage.getItem('opening-shown')) {
+    // 이미 본 경우, 또는 위젯 미니 화면이면 스킵
+    if (sessionStorage.getItem('opening-shown') || window.location.pathname === '/widget') {
       setPhase('done')
       return
     }

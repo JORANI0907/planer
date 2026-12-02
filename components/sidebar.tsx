@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   Home, User, Rocket, Map, Brain, RefreshCw, Target,
-  ShoppingCart, LayoutGrid, Dumbbell, MoreHorizontal, X, Settings, Check, CalendarDays,
+  ShoppingCart, LayoutGrid, Dumbbell, MoreHorizontal, X, Settings, Check, CalendarDays, Smartphone,
 } from 'lucide-react'
 
 // 탭 2계열(전략축/일정축) 정리. 그룹 순서·라벨은 GROUP_ORDER/GROUP_LABELS 로 렌더.
@@ -26,6 +26,7 @@ const ALL_NAV_ITEMS: { href: string; label: string; icon: React.ReactNode; group
   { href: '/shopping', label: '구입 목록', icon: <ShoppingCart size={20} />, group: 'tools' },
   { href: '/fitness', label: '운동 비서', icon: <Dumbbell size={20} />, group: 'tools' },
   { href: '/split', label: '분할 보기', icon: <LayoutGrid size={20} />, group: 'tools' },
+  { href: '/widget-setup', label: '위젯 설정', icon: <Smartphone size={20} />, group: 'tools' },
 ]
 
 const GROUP_ORDER: NavGroup[] = ['home', 'strategy', 'schedule', 'tools']

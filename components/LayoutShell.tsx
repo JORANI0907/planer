@@ -9,7 +9,8 @@ import { UndoToast } from './UndoToast'
 function ShellInner({ children }: { children: React.ReactNode }) {
   const params = useSearchParams()
   const pathname = usePathname()
-  const embed = params.get('embed') === '1'
+  // /widget 은 홈 화면·바탕화면에 단독으로 띄우는 미니 화면이라 메뉴 없이 표시
+  const embed = params.get('embed') === '1' || pathname === '/widget'
   const isSplit = pathname === '/split'
 
   if (embed) {
