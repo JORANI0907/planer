@@ -2,8 +2,6 @@ import { supabase } from './supabase'
 import { TODO_PERIOD_KEY } from './types'
 import type { PlanItem } from './types'
 
-// 동시에 "중"에 올릴 수 있는 작업 수
-export const MAX_IN_PROGRESS = 3
 // "밀린 일"로 끌어오는 과거 범위 / "다가오는 일"로 보여주는 미래 범위
 export const OVERDUE_WINDOW_DAYS = 14
 export const UPCOMING_DAYS = 7

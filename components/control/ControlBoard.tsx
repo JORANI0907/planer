@@ -7,7 +7,7 @@ import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-ki
 import { createPlanItem, updatePlanItem, deletePlanItem, getTasksForItem, createTask } from '@/lib/api'
 import {
   fetchControlPool, fetchCompletedHistory, dayKey, addDays, startOfToday,
-  MAX_IN_PROGRESS, OVERDUE_WINDOW_DAYS, UPCOMING_DAYS,
+  OVERDUE_WINDOW_DAYS, UPCOMING_DAYS,
 } from '@/lib/control-api'
 import { TODO_PERIOD_KEY } from '@/lib/types'
 import type { PlanItem, PlanItemTask } from '@/lib/types'
@@ -119,6 +119,13 @@ export function ControlBoard() {
 
   useEffect(() => { load() }, [load])
 
+  // 안내 문구는 화면을 어디까지 내렸든 보이게 위에 띄우고, 잠시 뒤 자동으로 닫는다
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 6000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
   // 경과 시간 갱신 + 다른 기기에서 바꾼 내용 반영
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000)
@@ -185,14 +192,7 @@ export function ControlBoard() {
   const find = (id: string) => pool.find(i => i.id === id)
 
   const actions: TaskActions = {
-    start: (id) => {
-      if (groups.doing.length >= MAX_IN_PROGRESS) {
-        setNotice(`진행 중은 ${MAX_IN_PROGRESS}개까지입니다. 하나를 완료하거나 보류한 뒤 시작하세요.`)
-        setTab('doing')
-        return
-      }
-      patch(id, { status: 'in_progress' })
-    },
+    start: (id) => { patch(id, { status: 'in_progress' }) },
     complete: (id) => {
       setSessionDone(prev => new Set(prev).add(id))
       patch(id, { status: 'completed' })
@@ -353,7 +353,7 @@ export function ControlBoard() {
         </div>
       )}
       {notice && (
-        <div className="mb-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-md flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 shadow-lg">
           <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
           <span className="flex-1">{notice}</span>
           <button onClick={() => setNotice(null)} className="text-red-400 hover:text-red-600"><X size={14} /></button>
@@ -441,7 +441,7 @@ export function ControlBoard() {
         <section className={colClass('doing')}>
           {colHead('doing')}
           <p className="text-[11px] text-gray-400 mb-2">
-            동시에 {MAX_IN_PROGRESS}개까지 · 현재 {groups.doing.length}개
+            현재 {groups.doing.length}개 진행 중
           </p>
           <div className="space-y-2">
             {groups.doing.length === 0 ? (
