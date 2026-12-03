@@ -5,10 +5,7 @@ import { ListTodo, Zap, CheckCircle2, AlertTriangle, ChevronDown, ChevronRight, 
 import { DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
 import { createPlanItem, updatePlanItem, deletePlanItem, getTasksForItem, createTask } from '@/lib/api'
-import {
-  fetchControlPool, fetchCompletedHistory, dayKey, addDays, startOfToday,
-  OVERDUE_WINDOW_DAYS, UPCOMING_DAYS,
-} from '@/lib/control-api'
+import { fetchControlPool, fetchCompletedHistory, dayKey, addDays, startOfToday } from '@/lib/control-api'
 import { TODO_PERIOD_KEY } from '@/lib/types'
 import type { PlanItem, PlanItemTask } from '@/lib/types'
 import { useUndo } from '@/lib/undo-stack'
@@ -44,8 +41,9 @@ function Section({ title, count, tone = 'gray', defaultOpen = true, hint, childr
 }
 
 // ─── 드래그로 순서를 바꿀 수 있는 목록 ─────────────────────────
-function SortableCards({ items, today, now, actions, onReorder }: {
+function SortableCards({ items, zone = 'before', today, now, actions, onReorder }: {
   items: PlanItem[]
+  zone?: Zone
   today: string
   now: number
   actions: TaskActions
@@ -69,7 +67,7 @@ function SortableCards({ items, today, now, actions, onReorder }: {
         {items.map(item => (
           <SortableRow key={item.id} id={item.id}>
             {(handle) => (
-              <TaskCard item={item} zone="before" today={today} now={now} actions={actions} dragHandle={handle} />
+              <TaskCard item={item} zone={zone} today={today} now={now} actions={actions} dragHandle={handle} />
             )}
           </SortableRow>
         ))}
@@ -165,7 +163,10 @@ export function ControlBoard() {
     g.memo.sort(bySort)
     g.overdue.sort((a, b) => b.period_key.localeCompare(a.period_key) || bySort(a, b))
     g.upcoming.sort((a, b) => a.period_key.localeCompare(b.period_key) || bySort(a, b))
-    g.doing.sort((a, b) => (a.started_at ?? a.updated_at).localeCompare(b.started_at ?? b.updated_at))
+    // 진행 중은 사용자가 드래그로 정한 순서(sort_order)를 우선하고, 같으면 먼저 시작한 것부터
+    g.doing.sort((a, b) =>
+      a.sort_order - b.sort_order ||
+      (a.started_at ?? a.updated_at).localeCompare(b.started_at ?? b.updated_at))
     g.done.sort((a, b) => (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at))
     return g
   }, [pool, sessionDone, today])
@@ -415,25 +416,12 @@ export function ControlBoard() {
                 ? <Empty>오늘 예정된 일이 없습니다</Empty>
                 : <SortableCards items={groups.today} today={today} now={now} actions={actions} onReorder={handleReorder} />}
             </Section>
-            {groups.overdue.length > 0 && (
-              <Section title="밀린 일" count={groups.overdue.length} tone="red" defaultOpen={false} hint={`최근 ${OVERDUE_WINDOW_DAYS}일`}>
-                {groups.overdue.map(item => (
-                  <TaskCard key={item.id} item={item} zone="before" today={today} now={now} actions={actions} />
-                ))}
-              </Section>
-            )}
+            {/* 밀린 일·다가오는 일은 "전"에서 보이지 않는다. 밀린 일은 "후"의 마감 정리로만 처리 */}
             <Section title="메모" count={groups.memo.length} hint="날짜 없음">
               {groups.memo.length === 0
                 ? <Empty>생각·아이디어를 메모로 모아두세요</Empty>
                 : <SortableCards items={groups.memo} today={today} now={now} actions={actions} onReorder={handleReorder} />}
             </Section>
-            {groups.upcoming.length > 0 && (
-              <Section title="다가오는 일" count={groups.upcoming.length} defaultOpen={false} hint={`${UPCOMING_DAYS}일 이내`}>
-                {groups.upcoming.map(item => (
-                  <TaskCard key={item.id} item={item} zone="before" today={today} now={now} actions={actions} />
-                ))}
-              </Section>
-            )}
           </div>
         </section>
 
@@ -441,7 +429,7 @@ export function ControlBoard() {
         <section className={colClass('doing')}>
           {colHead('doing')}
           <p className="text-[11px] text-gray-400 mb-2">
-            현재 {groups.doing.length}개 진행 중
+            현재 {groups.doing.length}개 진행 중{groups.doing.length > 1 && ' · ⠿ 를 끌어 순서 변경'}
           </p>
           <div className="space-y-2">
             {groups.doing.length === 0 ? (
@@ -449,9 +437,9 @@ export function ControlBoard() {
                 진행 중인 작업이 없습니다<br />
                 &ldquo;전&rdquo;에서 ▶ 를 눌러 시작하세요
               </Empty>
-            ) : groups.doing.map(item => (
-              <TaskCard key={item.id} item={item} zone="doing" today={today} now={now} actions={actions} />
-            ))}
+            ) : (
+              <SortableCards items={groups.doing} zone="doing" today={today} now={now} actions={actions} onReorder={handleReorder} />
+            )}
           </div>
         </section>
 
