@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 // 내용 길이에 맞춰 높이가 늘어나는 여러 줄 입력칸.
 // PC: Enter = 저장, Shift+Enter = 줄바꿈
@@ -16,13 +16,33 @@ export function AutoTextarea({ value, onChange, onSubmit, onBlur, onCancel, plac
   className?: string
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const lastWidth = useRef(0)
 
-  useEffect(() => {
+  // 숨겨진 상태(모바일에서 다른 탭이 열려 있을 때 등)에서는 scrollHeight 가 0 이라
+  // 높이가 0px 로 굳어버린다. 보이지 않으면 계산을 건너뛰고 기본 높이(rows=1)를 유지한다.
+  const fit = useCallback(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || el.offsetParent === null) return
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight}px`
-  }, [value])
+  }, [])
+
+  useEffect(() => { fit() }, [value, fit])
+
+  // 탭 전환으로 처음 보이게 되거나 화면 너비가 바뀌면 다시 계산한다
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (el.offsetParent === null) return
+      const width = el.clientWidth
+      if (width === lastWidth.current) return
+      lastWidth.current = width
+      fit()
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [fit])
 
   useEffect(() => {
     if (!autoFocus || !ref.current) return
