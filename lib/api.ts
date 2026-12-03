@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import type { PlanItem, PlanMapping, PlanLevel, LifeGoal, LifeGoalAnnualMapping, AgeGroup, PlanItemTask, Profile, PlanSection } from './types'
+import type { PlanItem, PlanMapping, PlanLevel, LifeGoal, LifeGoalAnnualMapping, AgeGroup, PlanItemTask, TaskScheduleFields, Profile, PlanSection } from './types'
 import { TODO_PERIOD_KEY } from './types'
 
 // ─── Life Goals ──────────────────────────────────────────────
@@ -210,15 +210,33 @@ export async function getTasksForItem(planItemId: string): Promise<PlanItemTask[
   return data ?? []
 }
 
-export async function createTask(planItemId: string, title: string, sortOrder: number): Promise<PlanItemTask> {
+// 여러 항목의 세부 내용을 한 번에 가져온다 (업무현황 접은 카드 미리보기용)
+export async function getTasksForItems(planItemIds: string[]): Promise<Record<string, PlanItemTask[]>> {
+  if (planItemIds.length === 0) return {}
+  const { data, error } = await supabase.from('plan_item_tasks').select('*')
+    .in('plan_item_id', planItemIds).order('sort_order').order('created_at')
+  if (error) throw error
+  const grouped: Record<string, PlanItemTask[]> = {}
+  for (const task of (data ?? []) as PlanItemTask[]) {
+    grouped[task.plan_item_id] = [...(grouped[task.plan_item_id] ?? []), task]
+  }
+  return grouped
+}
+
+export async function createTask(
+  planItemId: string, title: string, sortOrder: number, schedule?: Partial<TaskScheduleFields>,
+): Promise<PlanItemTask> {
   const { data, error } = await supabase.from('plan_item_tasks')
-    .insert({ plan_item_id: planItemId, title, sort_order: sortOrder })
+    .insert({ plan_item_id: planItemId, title, sort_order: sortOrder, ...schedule })
     .select().single()
   if (error) throw error
   return data
 }
 
-export async function updateTask(id: string, updates: Partial<Pick<PlanItemTask, 'title' | 'is_completed' | 'sort_order'>>): Promise<PlanItemTask> {
+export async function updateTask(
+  id: string,
+  updates: Partial<Pick<PlanItemTask, 'title' | 'is_completed' | 'sort_order' | 'due_date' | 'due_time'>>,
+): Promise<PlanItemTask> {
   const { data, error } = await supabase.from('plan_item_tasks').update(updates).eq('id', id).select().single()
   if (error) throw error
   return data
