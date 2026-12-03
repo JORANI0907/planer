@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { ListTodo, Zap, CheckCircle2, AlertTriangle, ChevronDown, ChevronRight, ArrowRight, StickyNote, History, X } from 'lucide-react'
 import { DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
-import { createPlanItem, updatePlanItem, deletePlanItem, getTasksForItem, createTask } from '@/lib/api'
+import { createPlanItem, updatePlanItem, deletePlanItem, getTasksForItem, getTasksForItems, createTask } from '@/lib/api'
 import { fetchControlPool, fetchCompletedHistory, dayKey, addDays, startOfToday } from '@/lib/control-api'
 import { TODO_PERIOD_KEY } from '@/lib/types'
 import type { PlanItem, PlanItemTask } from '@/lib/types'
@@ -13,6 +13,8 @@ import { SortableRow } from '@/components/SubTaskPanel'
 import { TaskCard, type TaskActions, type Zone } from './TaskCard'
 
 type PlanUpdates = Parameters<typeof updatePlanItem>[1]
+type TasksByItem = Record<string, PlanItemTask[]>
+type TasksChange = (itemId: string, tasks: PlanItemTask[]) => void
 
 const bySort = (a: PlanItem, b: PlanItem) =>
   a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)
@@ -41,13 +43,15 @@ function Section({ title, count, tone = 'gray', defaultOpen = true, hint, childr
 }
 
 // ─── 드래그로 순서를 바꿀 수 있는 목록 ─────────────────────────
-function SortableCards({ items, zone = 'before', today, now, actions, onReorder }: {
+function SortableCards({ items, zone = 'before', today, now, actions, onReorder, tasksByItem, onTasksChange }: {
   items: PlanItem[]
   zone?: Zone
   today: string
   now: number
   actions: TaskActions
   onReorder: (ordered: PlanItem[]) => void
+  tasksByItem: TasksByItem
+  onTasksChange: TasksChange
 }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -67,7 +71,10 @@ function SortableCards({ items, zone = 'before', today, now, actions, onReorder 
         {items.map(item => (
           <SortableRow key={item.id} id={item.id}>
             {(handle) => (
-              <TaskCard item={item} zone={zone} today={today} now={now} actions={actions} dragHandle={handle} />
+              <TaskCard
+                item={item} zone={zone} today={today} now={now} actions={actions} dragHandle={handle}
+                tasks={tasksByItem[item.id]} onTasksChange={tasks => onTasksChange(item.id, tasks)}
+              />
             )}
           </SortableRow>
         ))}
@@ -87,6 +94,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 // ─── 업무현황 보드 ────────────────────────────────────────────────
 export function ControlBoard() {
   const [pool, setPool] = useState<PlanItem[]>([])
+  // 접은 카드의 일정 미리보기용. 펼친 카드에서 고치면 onTasksChange 로 되돌아온다
+  const [tasksByItem, setTasksByItem] = useState<TasksByItem>({})
   const [schemaReady, setSchemaReady] = useState(true)
   const [loading, setLoading] = useState(true)
   // 트리거 적용 전에도 방금 완료한 항목이 "후"에 남도록 세션 내에서 기억
@@ -107,6 +116,13 @@ export function ControlBoard() {
       const data = await fetchControlPool(today)
       setPool(data.items)
       setSchemaReady(data.schemaReady)
+      // 세부 내용은 미리보기에만 쓰이므로 실패해도 보드 자체는 보여준다
+      try {
+        const grouped = await getTasksForItems(data.items.map(i => i.id))
+        setTasksByItem(Object.fromEntries(data.items.map(i => [i.id, grouped[i.id] ?? []])))
+      } catch (err) {
+        console.error('[control tasks]', err)
+      }
     } catch (err) {
       console.error('[control load]', err)
       setNotice('불러오기에 실패했습니다. 잠시 후 다시 시도해주세요.')
@@ -192,6 +208,15 @@ export function ControlBoard() {
 
   const find = (id: string) => pool.find(i => i.id === id)
 
+  const onTasksChange: TasksChange = useCallback((itemId, tasks) => {
+    setTasksByItem(prev => ({ ...prev, [itemId]: tasks }))
+  }, [])
+  const cardProps = (item: PlanItem) => ({
+    item, today, now, actions,
+    tasks: tasksByItem[item.id],
+    onTasksChange: (tasks: PlanItemTask[]) => onTasksChange(item.id, tasks),
+  })
+
   const actions: TaskActions = {
     start: (id) => { patch(id, { status: 'in_progress' }) },
     complete: (id) => {
@@ -242,7 +267,8 @@ export function ControlBoard() {
             routine_task_id: item.routine_task_id ?? null,
             strategy_node_id: item.strategy_node_id ?? null,
           })
-          await Promise.all(tasks.map((t, idx) => createTask(restored.id, t.title, idx)))
+          await Promise.all(tasks.map((t, idx) =>
+            createTask(restored.id, t.title, idx, { due_date: t.due_date ?? null, due_time: t.due_time ?? null })))
           await load()
         },
       })
@@ -281,6 +307,8 @@ export function ControlBoard() {
       load()
     }
   }
+
+  const sortableProps = { today, now, actions, onReorder: handleReorder, tasksByItem, onTasksChange }
 
   // ─── 마감 정리: 못 끝낸 일을 한 번에 넘긴다 ──────────────
   // 필수과업은 날짜에 묶인 반복 일정이라 넘기면 다음 날 것과 중복되므로 제외
@@ -414,13 +442,13 @@ export function ControlBoard() {
             <Section title="오늘" count={groups.today.length}>
               {groups.today.length === 0
                 ? <Empty>오늘 예정된 일이 없습니다</Empty>
-                : <SortableCards items={groups.today} today={today} now={now} actions={actions} onReorder={handleReorder} />}
+                : <SortableCards items={groups.today} {...sortableProps} />}
             </Section>
             {/* 밀린 일·다가오는 일은 "전"에서 보이지 않는다. 밀린 일은 "후"의 마감 정리로만 처리 */}
             <Section title="메모" count={groups.memo.length} hint="날짜 없음">
               {groups.memo.length === 0
                 ? <Empty>생각·아이디어를 메모로 모아두세요</Empty>
-                : <SortableCards items={groups.memo} today={today} now={now} actions={actions} onReorder={handleReorder} />}
+                : <SortableCards items={groups.memo} {...sortableProps} />}
             </Section>
           </div>
         </section>
@@ -438,7 +466,7 @@ export function ControlBoard() {
                 &ldquo;전&rdquo;에서 ▶ 를 눌러 시작하세요
               </Empty>
             ) : (
-              <SortableCards items={groups.doing} zone="doing" today={today} now={now} actions={actions} onReorder={handleReorder} />
+              <SortableCards items={groups.doing} zone="doing" {...sortableProps} />
             )}
           </div>
         </section>
@@ -495,7 +523,7 @@ export function ControlBoard() {
             {groups.done.length === 0
               ? <Empty>오늘 완료한 일이 여기에 모입니다</Empty>
               : groups.done.map(item => (
-                <TaskCard key={item.id} item={item} zone="after" today={today} now={now} actions={actions} />
+                <TaskCard key={item.id} zone="after" {...cardProps(item)} />
               ))}
           </div>
 
