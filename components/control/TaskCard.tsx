@@ -207,6 +207,7 @@ export function TaskCard({ item, zone, today, now, actions, dragHandle }: {
     return (
       <div className="rounded-2xl border border-blue-200 bg-white shadow-sm overflow-hidden">
         <div className="flex items-start gap-2 px-3 py-3">
+          {dragHandle && <span className="mt-0.5">{dragHandle}</span>}
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold text-gray-900 whitespace-pre-wrap break-words leading-snug">{item.title}</p>
             <div className="flex items-center gap-1.5 mt-1 flex-wrap">
