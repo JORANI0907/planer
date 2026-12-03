@@ -134,12 +134,12 @@ export function SubTaskPanel({ itemId, autoFocus = true }: { itemId: string; aut
                     {!task.is_completed && editingId !== task.id && (
                       <button
                         onClick={() => { setEditingId(task.id); setEditTitle(task.title) }}
-                        className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-blue-400 text-xs"
+                        className="md:opacity-0 md:group-hover:opacity-100 text-gray-300 hover:text-blue-400 text-xs px-1"
                       >✎</button>
                     )}
                     <button
                       onClick={() => handleDelete(task.id)}
-                      className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-red-400 text-xs"
+                      className="md:opacity-0 md:group-hover:opacity-100 text-gray-300 hover:text-red-400 text-xs px-1"
                     >✕</button>
                   </div>
                 )}
