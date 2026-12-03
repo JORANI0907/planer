@@ -2,9 +2,12 @@
 
 import { useState, useEffect } from 'react'
 import { Play, Pause, Check, RotateCcw, ChevronDown, ChevronUp, Trash2, Clock, StickyNote, CalendarDays } from 'lucide-react'
-import type { PlanItem } from '@/lib/types'
-import { SubTaskPanel } from '@/components/SubTaskPanel'
+import type { PlanItem, PlanItemTask } from '@/lib/types'
+import { SubTaskPanel, scheduleTone } from '@/components/SubTaskPanel'
+import { effectiveSchedule, formatSchedule, compareSchedule } from '@/lib/task-schedule'
 import { AutoTextarea } from '@/components/ui/AutoTextarea'
+
+const PREVIEW_LINES = 3
 
 export type Zone = 'before' | 'doing' | 'after'
 
@@ -66,8 +69,50 @@ function Badges({ item, today }: { item: PlanItem; today: string }) {
   )
 }
 
+// 세부 내용 진행 칩: "세부 2/5" (세부 내용이 있을 때만)
+function TaskProgress({ tasks }: { tasks: PlanItemTask[] }) {
+  if (tasks.length === 0) return null
+  const done = tasks.filter(t => t.is_completed).length
+  return (
+    <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full flex-shrink-0 ${
+      done === tasks.length ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-500'
+    }`}>세부 {done}/{tasks.length}</span>
+  )
+}
+
+// 접은 카드에서 보이는 일정 미리보기: 날짜가 있는 미완료 세부 내용만 가까운 순으로
+function SchedulePreview({ tasks, today }: { tasks: PlanItemTask[]; today: string }) {
+  const dated = tasks
+    .filter(t => !t.is_completed)
+    .flatMap(t => { const s = effectiveSchedule(t, today); return s ? [{ task: t, schedule: s }] : [] })
+    .sort((a, b) => compareSchedule(a.schedule, b.schedule))
+  if (dated.length === 0) return null
+  return (
+    <ul className="mt-1.5 space-y-1">
+      {dated.slice(0, PREVIEW_LINES).map(({ task, schedule }) => (
+        <li key={task.id} className="flex items-center gap-1.5 min-w-0">
+          <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md flex-shrink-0 ${scheduleTone(schedule.date, today)}`}>
+            {formatSchedule(schedule)}
+          </span>
+          <span className="text-[11px] text-gray-600 truncate">{task.title}</span>
+        </li>
+      ))}
+      {dated.length > PREVIEW_LINES && (
+        <li className="text-[10px] text-gray-400 pl-0.5">외 {dated.length - PREVIEW_LINES}건</li>
+      )}
+    </ul>
+  )
+}
+
 // 펼쳤을 때 나오는 편집 영역 (전·중 공용)
-function EditPanel({ item, today, actions, zone }: { item: PlanItem; today: string; actions: TaskActions; zone: Zone }) {
+function EditPanel({ item, today, actions, zone, tasks, onTasksChange }: {
+  item: PlanItem
+  today: string
+  actions: TaskActions
+  zone: Zone
+  tasks?: PlanItemTask[]
+  onTasksChange?: (tasks: PlanItemTask[]) => void
+}) {
   const [title, setTitle] = useState(item.title)
   useEffect(() => { setTitle(item.title) }, [item.title])
   const isDaily = item.level === 'daily'
@@ -139,24 +184,31 @@ function EditPanel({ item, today, actions, zone }: { item: PlanItem; today: stri
         </div>
       </div>
       <div className="pt-3">
-        <SubTaskPanel itemId={item.id} autoFocus={false} />
+        <SubTaskPanel itemId={item.id} autoFocus={false} initialTasks={tasks} onTasksChange={onTasksChange} />
       </div>
     </div>
   )
 }
 
-export function TaskCard({ item, zone, today, now, actions, dragHandle }: {
+export function TaskCard({ item, zone, today, now, actions, dragHandle, tasks, onTasksChange }: {
   item: PlanItem
   zone: Zone
   today: string
   now: number
   actions: TaskActions
   dragHandle?: React.ReactNode
+  // 부모가 미리 가져온 세부 내용. 접은 상태에서 일정 미리보기·진행 칩을 그리는 데 쓴다
+  tasks?: PlanItemTask[]
+  onTasksChange?: (tasks: PlanItemTask[]) => void
 }) {
-  // "중"은 체크리스트를 보며 일하는 구역이라 기본으로 펼친다
-  const [expanded, setExpanded] = useState(zone === 'doing')
+  // 접은 상태가 기본. 필요한 일정은 미리보기로 보이므로 펼치지 않아도 흐름을 알 수 있다
+  const [expanded, setExpanded] = useState(false)
   const [note, setNote] = useState(item.result_note ?? '')
   useEffect(() => { setNote(item.result_note ?? '') }, [item.result_note])
+  const taskList = tasks ?? []
+  const editPanel = (
+    <EditPanel item={item} today={today} actions={actions} zone={zone} tasks={tasks} onTasksChange={onTasksChange} />
+  )
 
   const toggleBtn = (
     <button
@@ -215,7 +267,9 @@ export function TaskCard({ item, zone, today, now, actions, dragHandle }: {
                 <span className="text-[10px] font-medium text-blue-600">{formatElapsed(item.started_at, now)}</span>
               )}
               <Badges item={item} today={today} />
+              <TaskProgress tasks={taskList} />
             </div>
+            {!expanded && <SchedulePreview tasks={taskList} today={today} />}
           </div>
           <button
             onClick={() => actions.hold(item.id)}
@@ -232,7 +286,7 @@ export function TaskCard({ item, zone, today, now, actions, dragHandle }: {
           </button>
           {toggleBtn}
         </div>
-        {expanded && <EditPanel item={item} today={today} actions={actions} zone={zone} />}
+        {expanded && editPanel}
       </div>
     )
   }
@@ -255,11 +309,13 @@ export function TaskCard({ item, zone, today, now, actions, dragHandle }: {
           <p className="text-sm font-medium text-gray-800 whitespace-pre-wrap break-words leading-snug">{item.title}</p>
           <div className="flex items-center gap-1.5 mt-1 flex-wrap empty:hidden">
             <Badges item={item} today={today} />
+            <TaskProgress tasks={taskList} />
           </div>
+          {!expanded && <SchedulePreview tasks={taskList} today={today} />}
         </div>
         {toggleBtn}
       </div>
-      {expanded && <EditPanel item={item} today={today} actions={actions} zone={zone} />}
+      {expanded && editPanel}
     </div>
   )
 }
