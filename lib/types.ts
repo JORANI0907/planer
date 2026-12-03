@@ -140,7 +140,12 @@ export interface PlanItemTask {
   is_completed: boolean
   sort_order: number
   created_at: string
+  // 세부 내용에 붙는 선택적 일정 (db/2026-12-03_task_due.sql). 없으면 글에서 자동으로 읽어 보여준다
+  due_date?: string | null // YYYY-MM-DD
+  due_time?: string | null // HH:MM(:SS)
 }
+
+export type TaskScheduleFields = Pick<PlanItemTask, 'due_date' | 'due_time'>
 
 export interface Profile {
   id: string
