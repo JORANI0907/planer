@@ -66,10 +66,32 @@ export interface LifeGoalAnnualMapping {
   created_at: string
 }
 
+// ─── 개인 / 업무 저장소 분리 ─────────────────────────────────
+// 업무현황·필수과업·캘린더는 scope 로 완전히 나뉘어 보인다 (db/2026-12-09_plan_scope.sql)
+export type PlanScope = 'personal' | 'work'
+
+export const SCOPE_ORDER: PlanScope[] = ['work', 'personal']
+export const DEFAULT_SCOPE: PlanScope = 'work'
+
+export const SCOPE_CONFIG: Record<PlanScope, { label: string; moveLabel: string; badge: string; active: string }> = {
+  work: { label: '업무', moveLabel: '업무로 보내기', badge: 'bg-blue-100 text-blue-800', active: 'bg-blue-100 text-blue-800' },
+  personal: { label: '개인', moveLabel: '개인으로 보내기', badge: 'bg-purple-100 text-purple-800', active: 'bg-purple-100 text-purple-800' },
+}
+
+export function isPlanScope(value: unknown): value is PlanScope {
+  return value === 'personal' || value === 'work'
+}
+
+export function otherScope(scope: PlanScope): PlanScope {
+  return scope === 'work' ? 'personal' : 'work'
+}
+
 export interface PlanItem {
   id: string
   level: PlanLevel
   period_key: string
+  // 개인/업무 저장소. 다른 화면(세부일정·세부전략·텔레그램)에서 만든 항목은 DB 기본값 'work'
+  scope?: PlanScope
   title: string
   description: string | null
   categories: string[]
@@ -97,6 +119,15 @@ export type RoutineCategory = '개인' | '업무'
 export const ROUTINE_CATEGORY_CONFIG: Record<RoutineCategory, { label: string; color: string }> = {
   '개인': { label: '개인', color: 'bg-purple-100 text-purple-700' },
   '업무': { label: '업무', color: 'bg-blue-100 text-blue-700' },
+}
+
+// 필수과업의 카테고리(개인/업무)가 곧 저장소(scope)다
+export function scopeToRoutineCategory(scope: PlanScope): RoutineCategory {
+  return scope === 'personal' ? '개인' : '업무'
+}
+
+export function routineCategoryToScope(category: RoutineCategory): PlanScope {
+  return category === '개인' ? 'personal' : 'work'
 }
 
 export interface RoutineTask {
