@@ -10,11 +10,12 @@ import {
   toggleRoutineTask,
 } from '@/lib/routine-api'
 import type { RoutineTask, RoutineCategory } from '@/lib/types'
-import { WEEKDAY_LABELS } from '@/lib/types'
+import { WEEKDAY_LABELS, SCOPE_CONFIG, scopeToRoutineCategory } from '@/lib/types'
+import { useScope } from '@/lib/scope'
+import { ScopeToggle } from '@/components/ScopeToggle'
 import { RoutineTaskCard } from '@/components/routine/RoutineTaskCard'
 import { RoutineTaskForm } from '@/components/routine/RoutineTaskForm'
 
-type CategoryTab = '전체' | RoutineCategory
 type ScheduleFilter = 'all' | 'weekly' | 'monthly'
 
 const WEEKDAY_SORT_ORDER = [1, 2, 3, 4, 5, 6, 0]
@@ -30,12 +31,6 @@ function getSortKey(task: RoutineTask): number {
   return Math.min(...task.monthly_dates)
 }
 
-const CATEGORY_TABS: { value: CategoryTab; label: string }[] = [
-  { value: '전체', label: '전체' },
-  { value: '개인', label: '개인' },
-  { value: '업무', label: '업무' },
-]
-
 const SCHEDULE_FILTERS: { value: ScheduleFilter; label: string }[] = [
   { value: 'all', label: '전체' },
   { value: 'weekly', label: '주간' },
@@ -46,14 +41,28 @@ export default function RoutinePage() {
   const [tasks, setTasks] = useState<RoutineTask[]>([])
   const [loading, setLoading] = useState(true)
   const [addOpen, setAddOpen] = useState(false)
-  const [categoryTab, setCategoryTab] = useState<CategoryTab>('전체')
   const [scheduleFilter, setScheduleFilter] = useState<ScheduleFilter>('all')
+  const [loadError, setLoadError] = useState<string | null>(null)
+  // 개인/업무 저장소. 과업의 카테고리가 곧 저장소라서 토글에 맞는 과업만 불러온다
+  const { scope, ready: scopeReady } = useScope()
+  const scopeCategory = scopeToRoutineCategory(scope)
+  const scopeLabel = SCOPE_CONFIG[scope].label
 
   useEffect(() => {
-    getRoutineTasks()
-      .then(setTasks)
-      .finally(() => setLoading(false))
-  }, [])
+    if (!scopeReady) return
+    let cancelled = false
+    setLoading(true)
+    setTasks([])
+    setLoadError(null)
+    getRoutineTasks(scope)
+      .then(list => { if (!cancelled) setTasks(list) })
+      .catch(err => {
+        console.error('[routine load]', err)
+        if (!cancelled) setLoadError('필수과업을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.')
+      })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [scope, scopeReady])
 
   const handleAdd = async (data: {
     title: string
@@ -70,7 +79,8 @@ export default function RoutinePage() {
       is_active: false,
       sort_order: tasks.length,
     })
-    setTasks(prev => [...prev, task])
+    // 폼에서 다른 카테고리를 골랐다면 그쪽 저장소에만 보인다
+    if (task.category === scopeCategory) setTasks(prev => [...prev, task])
   }
 
   const handleUpdate = async (id: string, data: {
@@ -86,7 +96,10 @@ export default function RoutinePage() {
       ...data,
       end_date: data.end_date || null,
     })
-    setTasks(prev => prev.map(t => t.id === id ? updated : t))
+    // 카테고리를 바꾸면 개인⇄업무 저장소가 바뀌므로 현재 목록에서 빠진다
+    setTasks(prev => updated.category === scopeCategory
+      ? prev.map(t => t.id === id ? updated : t)
+      : prev.filter(t => t.id !== id))
   }
 
   const handleToggle = async (id: string, isActive: boolean) => {
@@ -100,14 +113,11 @@ export default function RoutinePage() {
   }
 
   const filteredTasks = useMemo(() => {
-    let list = tasks
-    if (categoryTab !== '전체') list = list.filter(t => t.category === categoryTab)
-    if (scheduleFilter !== 'all') list = list.filter(t => t.schedule_type === scheduleFilter)
-    if (scheduleFilter !== 'all') {
-      list = [...list].sort((a, b) => getSortKey(a) - getSortKey(b))
-    }
-    return list
-  }, [tasks, categoryTab, scheduleFilter])
+    if (scheduleFilter === 'all') return tasks
+    return tasks
+      .filter(t => t.schedule_type === scheduleFilter)
+      .sort((a, b) => getSortKey(a) - getSortKey(b))
+  }, [tasks, scheduleFilter])
 
   const activeCount = tasks.filter(t => t.is_active).length
   const filteredActiveCount = filteredTasks.filter(t => t.is_active).length
@@ -118,50 +128,35 @@ export default function RoutinePage() {
     <div className="max-w-2xl mx-auto">
       {/* 헤더 */}
       <div className="mb-5">
-        <div className="flex items-center justify-between mb-3">
-          <div>
+        <div className="flex items-start justify-between gap-3 mb-3 flex-wrap">
+          <div className="min-w-0">
             <h1 className="text-xl font-bold text-gray-900">필수과업</h1>
             <p className="text-sm text-gray-500 mt-0.5">종료일까지 설정한 요일/날짜에 자동으로 일정이 생성됩니다</p>
           </div>
-          <button
-            onClick={() => setAddOpen(true)}
-            className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl px-4 py-2 text-sm font-medium transition-colors"
-          >
-            <span className="text-base leading-none">+</span>
-            추가
-          </button>
+          <div className="flex items-center gap-2 ml-auto">
+            <ScopeToggle />
+            <button
+              onClick={() => setAddOpen(true)}
+              className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl px-4 py-2 text-sm font-medium transition-colors"
+            >
+              <span className="text-base leading-none">+</span>
+              추가
+            </button>
+          </div>
         </div>
 
         {activeCount > 0 && (
           <div className="bg-orange-50 border border-orange-100 rounded-xl px-4 py-2.5 flex items-center gap-2 mb-3">
             <span className="w-2 h-2 bg-orange-500 rounded-full flex-shrink-0 animate-pulse" />
             <p className="text-sm text-orange-700 font-medium">
-              {activeCount}개 과업이 활성화되어 종료일까지 일정을 자동 생성 중
+              {scopeLabel} 과업 {activeCount}개가 활성화되어 종료일까지 일정을 자동 생성 중
             </p>
           </div>
         )}
 
-        {/* 카테고리 탭 */}
-        <div className="flex gap-1 bg-gray-100 rounded-xl p-1">
-          {CATEGORY_TABS.map(tab => (
-            <button
-              key={tab.value}
-              onClick={() => setCategoryTab(tab.value)}
-              className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
-                categoryTab === tab.value
-                  ? 'bg-white text-gray-900 shadow-sm'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              {tab.label}
-              {tab.value !== '전체' && (
-                <span className="ml-1 text-xs text-gray-400">
-                  ({tasks.filter(t => t.category === tab.value).length})
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+        {loadError && (
+          <div className="bg-red-50 border border-red-100 rounded-xl px-4 py-2.5 text-sm text-red-700 mb-3">{loadError}</div>
+        )}
 
         {/* 주기 필터 */}
         <div className="flex gap-2 mt-2">
@@ -189,7 +184,7 @@ export default function RoutinePage() {
           <div className="flex justify-center mb-3"><RefreshCw size={20} /></div>
           {tasks.length === 0 ? (
             <>
-              <p className="text-gray-600 font-medium">등록된 필수과업이 없습니다</p>
+              <p className="text-gray-600 font-medium">등록된 {scopeLabel} 필수과업이 없습니다</p>
               <p className="text-sm text-gray-400 mt-1 mb-4">반복할 업무와 종료일을 설정해보세요</p>
               <button
                 onClick={() => setAddOpen(true)}
@@ -270,9 +265,12 @@ export default function RoutinePage() {
         </div>
       )}
 
+      {/* key=scope: 저장소를 바꾸면 폼이 새로 만들어져 기본 카테고리가 따라간다 */}
       <RoutineTaskForm
+        key={scope}
         open={addOpen}
         onOpenChange={setAddOpen}
+        defaultCategory={scopeCategory}
         onSubmit={handleAdd}
       />
     </div>
