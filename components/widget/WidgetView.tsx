@@ -8,6 +8,7 @@ import {
   DOW, addMonths, coversDay, hm, isMultiDay, itemsOnDay, monthWeeks, parseKey, parseQuickTitle, toKey, toneOf,
 } from '@/lib/calendar-utils'
 import { getHolidayName } from '@/lib/holidays'
+import { useScope } from '@/lib/scope'
 import type { PlanItem } from '@/lib/types'
 
 const REFRESH_MS = 5 * 60_000
@@ -24,6 +25,8 @@ export function WidgetView() {
   const [compact, setCompact] = useState(false)
   const [text, setText] = useState('')
   const requestId = useRef(0)
+  // 토글 버튼은 없지만, 캘린더 탭에서 고른 개인/업무 저장소를 그대로 따라간다
+  const { scope, ready: scopeReady } = useScope()
 
   useEffect(() => {
     setCompact(new URLSearchParams(window.location.search).get('compact') === '1')
@@ -33,9 +36,10 @@ export function WidgetView() {
   const from = weeks[0][0], to = weeks[weeks.length - 1][6]
 
   const load = useCallback(async () => {
+    if (!scopeReady) return
     const id = ++requestId.current
     try {
-      const data = await fetchCalendarRange(from, to)
+      const data = await fetchCalendarRange(from, to, scope)
       if (id !== requestId.current) return
       setItems(data.items)
       setFailed(false)
@@ -44,7 +48,7 @@ export function WidgetView() {
     } finally {
       if (id === requestId.current) setLoading(false)
     }
-  }, [from, to])
+  }, [from, to, scope, scopeReady])
 
   useEffect(() => { load() }, [load])
 
@@ -80,7 +84,7 @@ export function WidgetView() {
     const { title, time } = parseQuickTitle(raw)
     try {
       const created = await createPlanItem({
-        level: 'daily', period_key: selected, title, description: null, categories: [],
+        level: 'daily', period_key: selected, title, description: null, categories: [], scope,
         status: 'pending', priority: 'medium', scheduled_time: time,
         sort_order: items.filter(i => i.period_key === selected).reduce((m, i) => Math.max(m, i.sort_order + 1), 0),
       })
