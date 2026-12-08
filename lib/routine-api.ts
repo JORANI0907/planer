@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
-import type { RoutineTask, PlanItem } from './types'
+import { routineCategoryToScope, scopeToRoutineCategory } from './types'
+import type { RoutineTask, PlanItem, PlanScope } from './types'
 
 function todayKey(): string {
   const d = new Date()
@@ -10,12 +11,15 @@ function dateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export async function getRoutineTasks(): Promise<RoutineTask[]> {
-  const { data, error } = await supabase
+// scope 를 주면 그 저장소(개인/업무)의 과업만 가져온다. 과업의 category 가 곧 scope 다
+export async function getRoutineTasks(scope?: PlanScope): Promise<RoutineTask[]> {
+  let query = supabase
     .from('routine_tasks')
     .select('*')
     .order('sort_order')
     .order('created_at')
+  if (scope) query = query.eq('category', scopeToRoutineCategory(scope))
+  const { data, error } = await query
   if (error) throw error
   return data ?? []
 }
@@ -103,6 +107,8 @@ export async function generateRoutineSchedule(
     priority: 'medium' as const,
     sort_order: 9999 + idx,
     routine_task_id: task.id,
+    // 과업이 개인이면 개인 저장소에, 업무면 업무 저장소에 일정이 생긴다
+    scope: routineCategoryToScope(task.category),
   }))
 
   const { error } = await supabase.from('plan_items').insert(toInsert)
