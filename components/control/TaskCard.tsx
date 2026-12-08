@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Play, Pause, Check, RotateCcw, ChevronDown, ChevronUp, Trash2, Clock, StickyNote, CalendarDays } from 'lucide-react'
+import { Play, Pause, Check, RotateCcw, ChevronDown, ChevronUp, Trash2, Clock, StickyNote, CalendarDays, ArrowLeftRight } from 'lucide-react'
+import { DEFAULT_SCOPE, SCOPE_CONFIG, otherScope } from '@/lib/types'
 import type { PlanItem, PlanItemTask } from '@/lib/types'
 import { SubTaskPanel, scheduleTone } from '@/components/SubTaskPanel'
 import { effectiveSchedule, formatSchedule, compareSchedule } from '@/lib/task-schedule'
@@ -22,6 +23,8 @@ export interface TaskActions {
   rename: (id: string, title: string) => void
   remove: (id: string) => void
   saveNote: (id: string, note: string) => void
+  // 개인 ⇄ 업무 저장소로 옮긴다 (옮기면 현재 화면에서 사라짐)
+  moveScope: (id: string) => void
 }
 
 function formatElapsed(startedAt: string, now: number): string {
@@ -174,6 +177,11 @@ function EditPanel({ item, today, actions, zone, tasks, onTasksChange }: {
           )}
           {zone === 'doing' && (
             <button onClick={() => actions.reopen(item.id)} className={chip}><RotateCcw size={12} />시작 전으로</button>
+          )}
+          {!item.routine_task_id && (
+            <button onClick={() => actions.moveScope(item.id)} className={chip} title="개인/업무 저장소 이동">
+              <ArrowLeftRight size={12} />{SCOPE_CONFIG[otherScope(item.scope ?? DEFAULT_SCOPE)].moveLabel}
+            </button>
           )}
           <button
             onClick={() => actions.remove(item.id)}
