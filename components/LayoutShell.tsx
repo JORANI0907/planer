@@ -4,6 +4,7 @@ import { Suspense } from 'react'
 import { useSearchParams, usePathname } from 'next/navigation'
 import { Sidebar, BottomNav } from './sidebar'
 import { UndoProvider } from '@/lib/undo-stack'
+import { ScopeProvider } from '@/lib/scope'
 import { UndoToast } from './UndoToast'
 
 function ShellInner({ children }: { children: React.ReactNode }) {
@@ -51,8 +52,10 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
 export function LayoutShell({ children }: { children: React.ReactNode }) {
   return (
-    <Suspense fallback={<main className="min-h-screen bg-gray-50">{children}</main>}>
-      <ShellInner>{children}</ShellInner>
-    </Suspense>
+    <ScopeProvider>
+      <Suspense fallback={<main className="min-h-screen bg-gray-50">{children}</main>}>
+        <ShellInner>{children}</ShellInner>
+      </Suspense>
+    </ScopeProvider>
   )
 }
