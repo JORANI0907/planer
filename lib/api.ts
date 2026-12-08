@@ -213,11 +213,19 @@ export async function getTasksForItem(planItemId: string): Promise<PlanItemTask[
 // 여러 항목의 세부 내용을 한 번에 가져온다 (업무현황 접은 카드 미리보기용)
 export async function getTasksForItems(planItemIds: string[]): Promise<Record<string, PlanItemTask[]>> {
   if (planItemIds.length === 0) return {}
-  const { data, error } = await supabase.from('plan_item_tasks').select('*')
-    .in('plan_item_id', planItemIds).order('sort_order').order('created_at')
-  if (error) throw error
+  // 항목이 많으면 주소가 너무 길어지므로 나눠서 조회한다 (업무현황이 날짜 제한 없이 전부 불러오게 되면서 필요)
+  const chunks: string[][] = []
+  for (let i = 0; i < planItemIds.length; i += 80) chunks.push(planItemIds.slice(i, i + 80))
+  const results = await Promise.all(chunks.map(ids =>
+    supabase.from('plan_item_tasks').select('*')
+      .in('plan_item_id', ids).order('sort_order').order('created_at').limit(5000)))
+  const data: PlanItemTask[] = []
+  for (const r of results) {
+    if (r.error) throw r.error
+    data.push(...((r.data ?? []) as PlanItemTask[]))
+  }
   const grouped: Record<string, PlanItemTask[]> = {}
-  for (const task of (data ?? []) as PlanItemTask[]) {
+  for (const task of data) {
     grouped[task.plan_item_id] = [...(grouped[task.plan_item_id] ?? []), task]
   }
   return grouped

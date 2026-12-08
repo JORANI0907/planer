@@ -55,11 +55,17 @@ function Badges({ item, today }: { item: PlanItem; today: string }) {
       {item.status === 'on_hold' && (
         <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 flex-shrink-0">보류</span>
       )}
-      {isDaily && item.period_key !== today && (
-        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full flex-shrink-0 ${
-          item.period_key < today ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-500'
-        }`}>{shortDate(item.period_key)}</span>
-      )}
+      {isDaily && (() => {
+        // 여러 날 일정은 기간 안이면 오늘로 본다
+        const end = item.end_date && item.end_date > item.period_key ? item.end_date : item.period_key
+        const isToday = item.period_key <= today && end >= today
+        const label = end !== item.period_key ? `${shortDate(item.period_key)}~${shortDate(end)}` : shortDate(item.period_key)
+        return (
+          <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full flex-shrink-0 ${
+            isToday ? 'bg-blue-100 text-blue-700' : end < today ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-500'
+          }`}>{isToday ? (end !== item.period_key ? `오늘 · ${label}` : '오늘') : label}</span>
+        )
+      })()}
       {isDaily && item.scheduled_time && (
         <span className="inline-flex items-center gap-0.5 text-[10px] text-blue-500 flex-shrink-0">
           <Clock size={9} />{item.scheduled_time.slice(0, 5)}

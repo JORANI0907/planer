@@ -25,13 +25,16 @@ export async function GET(req: Request) {
   const todayKey = formatDateKey(getKSTDate(0))
   const { data: todayItems } = await supabase
     .from('plan_items')
-    .select('title,status')
+    .select('title,status,routine_task_id')
     .eq('level', 'daily')
     .eq('period_key', todayKey)
     .order('sort_order')
   const todayList = todayItems ?? []
   const doneCount = todayList.filter(i => i.status === 'completed').length
   const unfinished = todayList.filter(i => i.status !== 'completed')
+  // 일반 업무는 업무현황에서, 필수과업은 필수과업 탭에서 정리한다
+  const workLeft = unfinished.filter(i => !i.routine_task_id).length
+  const routineLeft = unfinished.length - workLeft
 
   let text = `🌙 <b>JORANI 저녁 브리핑</b>\n\n`
   if (todayList.length > 0) {
@@ -42,7 +45,8 @@ export async function GET(req: Request) {
         text += `${item.status === 'in_progress' ? '🔵' : '⬜'} ${item.title}\n`
       })
       if (unfinished.length > 10) text += `…외 ${unfinished.length - 10}개\n`
-      text += `→ 업무현황 "후"에서 내일로 넘기거나 정리하세요\n`
+      if (workLeft > 0) text += `→ 업무 ${workLeft}개: 업무현황 "후"에서 내일로 넘기거나 정리하세요\n`
+      if (routineLeft > 0) text += `→ 필수과업 ${routineLeft}개: 필수과업 탭에서 체크하세요\n`
     }
     text += `\n`
   }

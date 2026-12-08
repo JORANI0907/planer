@@ -2,9 +2,8 @@ import { supabase } from './supabase'
 import { TODO_PERIOD_KEY } from './types'
 import type { PlanItem } from './types'
 
-// "밀린 일"로 끌어오는 과거 범위 / "다가오는 일"로 보여주는 미래 범위
-export const OVERDUE_WINDOW_DAYS = 14
-export const UPCOMING_DAYS = 7
+// 날짜가 이보다 오래 지난 미완료 업무는 "오래 지난 일정" 묶음으로 접어 둔다
+export const STALE_DAYS = 14
 
 export function dayKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -28,26 +27,27 @@ export interface ControlPool {
 }
 
 // 업무현황 페이지에 필요한 항목을 한 번에 모은다 (분류는 화면에서 수행)
-export async function fetchControlPool(today: string): Promise<ControlPool> {
-  const [range, memo, doing, doneToday] = await Promise.all([
+//   2026-12-08: 날짜로 거르지 않는다 — 날짜가 있든 없든 미완료 업무는 전부 가져온다.
+//   필수과업(routine_task_id 있음)은 필수과업 탭에서만 다루므로 여기서는 뺀다.
+export async function fetchControlPool(): Promise<ControlPool> {
+  const [dated, memo, doing, doneToday] = await Promise.all([
     supabase.from('plan_items').select('*').eq('level', 'daily')
-      .gte('period_key', addDays(today, -OVERDUE_WINDOW_DAYS))
-      .lte('period_key', addDays(today, UPCOMING_DAYS)),
+      .is('routine_task_id', null).neq('status', 'completed').limit(1000),
     supabase.from('plan_items').select('*')
       .eq('level', 'todo').eq('period_key', TODO_PERIOD_KEY)
-      .is('strategy_node_id', null).neq('status', 'completed'),
+      .is('strategy_node_id', null).neq('status', 'completed').limit(1000),
     supabase.from('plan_items').select('*')
-      .in('level', ['daily', 'todo']).eq('status', 'in_progress'),
+      .in('level', ['daily', 'todo']).eq('status', 'in_progress').is('routine_task_id', null),
     supabase.from('plan_items').select('*')
-      .in('level', ['daily', 'todo']).eq('status', 'completed')
+      .in('level', ['daily', 'todo']).eq('status', 'completed').is('routine_task_id', null)
       .gte('completed_at', startOfToday().toISOString()),
   ])
-  if (range.error) throw range.error
+  if (dated.error) throw dated.error
   if (memo.error) throw memo.error
   if (doing.error) throw doing.error
 
   const byId = new Map<string, PlanItem>()
-  for (const list of [range.data, memo.data, doing.data, doneToday.data]) {
+  for (const list of [dated.data, memo.data, doing.data, doneToday.data]) {
     for (const item of (list ?? []) as PlanItem[]) byId.set(item.id, item)
   }
   return { items: [...byId.values()], schemaReady: !doneToday.error }
@@ -56,7 +56,7 @@ export async function fetchControlPool(today: string): Promise<ControlPool> {
 // 지난 완료 기록 (최근순)
 export async function fetchCompletedHistory(limit = 50): Promise<PlanItem[]> {
   const { data, error } = await supabase.from('plan_items').select('*')
-    .in('level', ['daily', 'todo']).eq('status', 'completed')
+    .in('level', ['daily', 'todo']).eq('status', 'completed').is('routine_task_id', null)
     .order('updated_at', { ascending: false }).limit(limit)
   if (error) throw error
   return data ?? []

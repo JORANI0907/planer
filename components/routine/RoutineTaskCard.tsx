@@ -3,195 +3,109 @@
 import { useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import type { RoutineTask } from '@/lib/types'
-import { WEEKDAY_LABELS, ROUTINE_CATEGORY_CONFIG } from '@/lib/types'
-import { RoutineTaskForm } from './RoutineTaskForm'
+import { ROUTINE_CATEGORY_CONFIG } from '@/lib/types'
+import { endLabel, routinePhase, scheduleLabel, type RoutineStat } from '@/lib/routine-utils'
+import { RoutineTaskForm, type RoutineFormData } from './RoutineTaskForm'
 
 interface RoutineTaskCardProps {
   task: RoutineTask
+  today: string
+  stat?: RoutineStat            // 최근 4주 달성률
   onToggle: (id: string, isActive: boolean) => Promise<void>
-  onUpdate: (id: string, data: {
-    title: string
-    category: RoutineTask['category']
-    schedule_type: 'weekly' | 'monthly'
-    weekly_days: number[]
-    monthly_dates: number[]
-    color: string
-    end_date: string
-  }) => Promise<void>
+  onUpdate: (id: string, data: RoutineFormData) => Promise<void>
   onDelete: (id: string) => Promise<void>
 }
 
-const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
-
-function ScheduleLabel({ task }: { task: RoutineTask }) {
-  if (task.schedule_type === 'weekly') {
-    const sorted = [...task.weekly_days].sort(
-      (a, b) => WEEKDAY_ORDER.indexOf(a) - WEEKDAY_ORDER.indexOf(b)
-    )
-    return (
-      <span className="text-xs text-gray-500">
-        매주 {sorted.map(d => WEEKDAY_LABELS[d]).join('·')}요일
-      </span>
-    )
-  }
-  const sorted = [...task.monthly_dates].sort((a, b) => a - b)
-  return (
-    <span className="text-xs text-gray-500">
-      매월 {sorted.join(', ')}일
-    </span>
-  )
-}
-
-function EndDateLabel({ endDate }: { endDate: string | null }) {
-  if (!endDate) return null
-  const [y, m, d] = endDate.split('-')
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const end = new Date(endDate)
-  end.setHours(0, 0, 0, 0)
-  const daysLeft = Math.ceil((end.getTime() - today.getTime()) / 86400000)
-
-  let suffix = ''
-  if (daysLeft < 0) suffix = ' · 종료됨'
-  else if (daysLeft === 0) suffix = ' · 오늘 마지막'
-  else if (daysLeft <= 7) suffix = ` · D-${daysLeft}`
-
-  return (
-    <span className="text-xs text-gray-400">
-      ~{parseInt(y)}년 {parseInt(m)}월 {parseInt(d)}일까지{suffix}
-    </span>
-  )
-}
-
-export function RoutineTaskCard({ task, onToggle, onUpdate, onDelete }: RoutineTaskCardProps) {
-  const [toggling, setToggling] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+// 반복 규칙 한 줄 (컴팩트)
+export function RoutineTaskCard({ task, today, stat, onToggle, onUpdate, onDelete }: RoutineTaskCardProps) {
+  const [busy, setBusy] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const phase = routinePhase(task, today)
+  const on = phase === 'on'
 
-  const handleToggle = async () => {
-    setToggling(true)
-    try {
-      await onToggle(task.id, !task.is_active)
-    } finally {
-      setToggling(false)
-    }
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true)
+    try { await fn() } finally { setBusy(false) }
   }
 
-  const handleDelete = async () => {
-    if (!confirm(`"${task.title}" 필수과업을 삭제할까요?\n오늘 이후 미완료 일정도 함께 삭제됩니다.\n(과거 완료된 이력은 보존됩니다)`)) return
-    setDeleting(true)
-    try {
-      await onDelete(task.id)
-    } finally {
-      setDeleting(false)
-    }
-  }
-
-  const isExpired = task.end_date
-    ? new Date(task.end_date) < new Date(new Date().setHours(0, 0, 0, 0))
-    : false
+  const rateTone = stat?.rate == null ? 'text-gray-300'
+    : stat.rate >= 80 ? 'text-green-600' : stat.rate >= 50 ? 'text-orange-600' : 'text-red-500'
 
   return (
     <>
-      <div className={`bg-white rounded-2xl border transition-all overflow-hidden ${
-        task.is_active && !isExpired ? 'border-gray-200 shadow-sm' : 'border-gray-100 opacity-70'
-      }`}>
-        {/* 색상 바 */}
-        <div className="h-1 w-full" style={{ backgroundColor: task.color }} />
-
-        <div className="flex items-center gap-3 px-4 py-3.5">
-          <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: task.color }} />
-
-          {/* 제목 + 주기 + 종료일 */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5 mb-0.5">
-              <p className={`text-sm font-medium truncate ${task.is_active && !isExpired ? 'text-gray-900' : 'text-gray-500'}`}>
-                {task.title}
-              </p>
-              <span className={`flex-shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${ROUTINE_CATEGORY_CONFIG[task.category].color}`}>
-                {ROUTINE_CATEGORY_CONFIG[task.category].label}
-              </span>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <ScheduleLabel task={task} />
-              <EndDateLabel endDate={task.end_date} />
-            </div>
+      <div className={`flex items-center gap-2.5 pl-2.5 pr-3 py-2 ${on ? '' : 'opacity-60'}`}>
+        <span className="w-1 self-stretch rounded-full flex-shrink-0" style={{ backgroundColor: task.color }} />
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5">
+            <p className="text-sm font-medium text-gray-900 truncate">{task.title}</p>
+            <span className={`flex-shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${ROUTINE_CATEGORY_CONFIG[task.category]?.color ?? 'bg-gray-100 text-gray-500'}`}>
+              {task.category}
+            </span>
           </div>
-
-          {/* 버튼들 */}
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <button
-              onClick={() => setEditOpen(true)}
-              className="text-gray-400 hover:text-gray-600 text-sm"
-              title="편집"
-            >
-              <Pencil size={14} />
-            </button>
-            <button
-              onClick={handleDelete}
-              disabled={deleting}
-              className="text-gray-300 hover:text-red-400 text-sm disabled:opacity-40"
-              title="삭제"
-            >
-              <Trash2 size={14} />
-            </button>
-
-            {/* 토글 스위치 */}
-            <button
-              onClick={handleToggle}
-              disabled={toggling || isExpired}
-              title={isExpired ? '종료일이 지났습니다' : task.is_active ? '끄기' : '켜기'}
-              className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0 ${
-                toggling || isExpired ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-              } ${task.is_active && !isExpired ? 'bg-orange-500' : 'bg-gray-200'}`}
-            >
-              <span
-                className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${
-                  task.is_active && !isExpired ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
+          <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+            {scheduleLabel(task)}
+            <span className={`ml-1.5 ${phase === 'ended' ? 'text-red-500 font-medium' : 'text-gray-400'}`}>{endLabel(task.end_date, today)}</span>
+          </p>
         </div>
 
-        {/* 활성화 배지 */}
-        {task.is_active && !isExpired && task.end_date && (
-          <div className="px-4 pb-3">
-            <span className="inline-flex items-center gap-1 text-xs bg-orange-50 text-orange-600 px-2 py-0.5 rounded-full">
-              <span className="w-1.5 h-1.5 bg-orange-500 rounded-full inline-block animate-pulse" />
-              {(() => {
-                const [y, m, d] = task.end_date.split('-')
-                return `${parseInt(y)}년 ${parseInt(m)}월 ${parseInt(d)}일까지 자동 반복 중`
-              })()}
-            </span>
-          </div>
-        )}
+        <div className="flex-shrink-0 w-10 text-right" title={stat ? `최근 4주 ${stat.done}/${stat.total}회 완료` : '최근 4주 기록 없음'}>
+          <p className={`text-xs font-bold leading-none ${rateTone}`}>{stat?.rate == null ? '–' : `${stat.rate}%`}</p>
+          <p className="text-[9px] text-gray-400 mt-0.5">{stat ? `${stat.done}/${stat.total}` : '4주'}</p>
+        </div>
 
-        {/* 종료됨 배지 */}
-        {isExpired && (
-          <div className="px-4 pb-3">
-            <span className="inline-flex items-center gap-1 text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full">
-              반복 종료
-            </span>
+        {confirmDelete ? (
+          <div className="flex items-center gap-1 flex-shrink-0">
+            <button
+              onClick={() => run(() => onDelete(task.id))}
+              disabled={busy}
+              className="text-[11px] font-semibold text-white bg-red-500 hover:bg-red-600 rounded-md px-2 py-1 disabled:opacity-40"
+            >삭제</button>
+            <button onClick={() => setConfirmDelete(false)} className="text-[11px] text-gray-500 rounded-md px-1.5 py-1 hover:bg-gray-100">취소</button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-0.5 flex-shrink-0">
+            {phase === 'ended' ? (
+              <button
+                onClick={() => setEditOpen(true)}
+                className="text-[11px] font-semibold text-orange-600 bg-orange-50 hover:bg-orange-100 rounded-md px-2 py-1"
+              >연장</button>
+            ) : (
+              <button onClick={() => setEditOpen(true)} title="수정" className="w-7 h-7 flex items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700">
+                <Pencil size={13} />
+              </button>
+            )}
+            <button onClick={() => setConfirmDelete(true)} title="삭제" className="w-7 h-7 flex items-center justify-center rounded-md text-gray-300 hover:bg-red-50 hover:text-red-500">
+              <Trash2 size={13} />
+            </button>
+            <button
+              onClick={() => run(() => onToggle(task.id, !task.is_active))}
+              disabled={busy || phase === 'ended'}
+              title={phase === 'ended' ? '종료일이 지났습니다 — 연장하면 다시 켤 수 있습니다' : on ? '끄기 (오늘 이후 미완료 회차 삭제)' : '켜기 (종료일까지 회차 생성)'}
+              className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ml-1 disabled:opacity-50 disabled:cursor-not-allowed ${on ? 'bg-orange-500' : 'bg-gray-200'}`}
+            >
+              <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${on ? 'translate-x-4' : ''}`} />
+            </button>
           </div>
         )}
       </div>
+      {confirmDelete && (
+        <p className="pl-6 pr-3 pb-2 -mt-1 text-[11px] text-gray-400">오늘 이후 미완료 회차도 함께 지워집니다. 지난 기록은 남습니다.</p>
+      )}
 
-      <RoutineTaskForm
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        initialData={{
-          title: task.title,
-          category: task.category,
-          schedule_type: task.schedule_type,
-          weekly_days: task.weekly_days,
-          monthly_dates: task.monthly_dates,
-          color: task.color,
-          end_date: task.end_date ?? '',
-        }}
-        onSubmit={async (data) => { await onUpdate(task.id, data) }}
-        submitLabel="수정 저장"
-      />
+      {editOpen && (
+        <RoutineTaskForm
+          open
+          onOpenChange={setEditOpen}
+          initialData={{
+            title: task.title, category: task.category, schedule_type: task.schedule_type,
+            weekly_days: task.weekly_days ?? [], monthly_dates: task.monthly_dates ?? [],
+            color: task.color, end_date: task.end_date ?? '',
+          }}
+          onSubmit={async (data) => { await onUpdate(task.id, data) }}
+          mode="edit"
+        />
+      )}
     </>
   )
 }
