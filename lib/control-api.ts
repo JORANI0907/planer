@@ -1,6 +1,6 @@
 import { supabase } from './supabase'
 import { TODO_PERIOD_KEY } from './types'
-import type { PlanItem } from './types'
+import type { PlanItem, PlanScope } from './types'
 
 // "밀린 일"로 끌어오는 과거 범위 / "다가오는 일"로 보여주는 미래 범위
 export const OVERDUE_WINDOW_DAYS = 14
@@ -28,17 +28,19 @@ export interface ControlPool {
 }
 
 // 업무현황 페이지에 필요한 항목을 한 번에 모은다 (분류는 화면에서 수행)
-export async function fetchControlPool(today: string): Promise<ControlPool> {
+// scope(개인/업무)가 다른 항목은 애초에 가져오지 않는다 → 두 저장소가 화면에서 섞이지 않음
+export async function fetchControlPool(today: string, scope: PlanScope): Promise<ControlPool> {
+  const scoped = () => supabase.from('plan_items').select('*').eq('scope', scope)
   const [range, memo, doing, doneToday] = await Promise.all([
-    supabase.from('plan_items').select('*').eq('level', 'daily')
+    scoped().eq('level', 'daily')
       .gte('period_key', addDays(today, -OVERDUE_WINDOW_DAYS))
       .lte('period_key', addDays(today, UPCOMING_DAYS)),
-    supabase.from('plan_items').select('*')
+    scoped()
       .eq('level', 'todo').eq('period_key', TODO_PERIOD_KEY)
       .is('strategy_node_id', null).neq('status', 'completed'),
-    supabase.from('plan_items').select('*')
+    scoped()
       .in('level', ['daily', 'todo']).eq('status', 'in_progress'),
-    supabase.from('plan_items').select('*')
+    scoped()
       .in('level', ['daily', 'todo']).eq('status', 'completed')
       .gte('completed_at', startOfToday().toISOString()),
   ])
@@ -54,8 +56,9 @@ export async function fetchControlPool(today: string): Promise<ControlPool> {
 }
 
 // 지난 완료 기록 (최근순)
-export async function fetchCompletedHistory(limit = 50): Promise<PlanItem[]> {
+export async function fetchCompletedHistory(scope: PlanScope, limit = 50): Promise<PlanItem[]> {
   const { data, error } = await supabase.from('plan_items').select('*')
+    .eq('scope', scope)
     .in('level', ['daily', 'todo']).eq('status', 'completed')
     .order('updated_at', { ascending: false }).limit(limit)
   if (error) throw error
