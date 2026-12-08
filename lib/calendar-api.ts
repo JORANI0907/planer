@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import type { PlanItem } from './types'
+import type { PlanItem, PlanScope } from './types'
 
 export interface CalendarRange {
   items: PlanItem[]
@@ -8,8 +8,10 @@ export interface CalendarRange {
 }
 
 // from~to 에 걸치는 모든 일정 (여러 날 일정은 범위 밖에서 시작했어도 포함)
-export async function fetchCalendarRange(from: string, to: string): Promise<CalendarRange> {
+// scope(개인/업무)가 다른 일정은 가져오지 않는다
+export async function fetchCalendarRange(from: string, to: string, scope: PlanScope): Promise<CalendarRange> {
   const ranged = await supabase.from('plan_items').select('*')
+    .eq('scope', scope)
     .eq('level', 'daily')
     .lte('period_key', to)
     .or(`period_key.gte.${from},end_date.gte.${from}`)
@@ -18,6 +20,7 @@ export async function fetchCalendarRange(from: string, to: string): Promise<Cale
 
   // end_date 컬럼이 없을 때: 시작일 기준으로만 조회
   const basic = await supabase.from('plan_items').select('*')
+    .eq('scope', scope)
     .eq('level', 'daily')
     .gte('period_key', from).lte('period_key', to)
     .order('period_key').order('sort_order')
@@ -25,10 +28,11 @@ export async function fetchCalendarRange(from: string, to: string): Promise<Cale
   return { items: basic.data ?? [], schemaReady: false }
 }
 
-export async function searchCalendarItems(query: string, limit = 40): Promise<PlanItem[]> {
+export async function searchCalendarItems(query: string, scope: PlanScope, limit = 40): Promise<PlanItem[]> {
   const q = query.trim().replace(/[%_,()]/g, ' ').trim()
   if (!q) return []
   const { data, error } = await supabase.from('plan_items').select('*')
+    .eq('scope', scope)
     .eq('level', 'daily')
     .ilike('title', `%${q}%`)
     .order('period_key', { ascending: false })
