@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { X, Trash2, Clock, CalendarDays, AlignLeft, Tag, RefreshCw } from 'lucide-react'
-import { CATEGORIES, STATUS_CONFIG } from '@/lib/types'
-import type { PlanItem, PlanStatus } from '@/lib/types'
+import { X, Trash2, Clock, CalendarDays, AlignLeft, Tag, RefreshCw, Layers } from 'lucide-react'
+import { CATEGORIES, STATUS_CONFIG, SCOPE_CONFIG, SCOPE_ORDER } from '@/lib/types'
+import type { PlanItem, PlanStatus, PlanScope } from '@/lib/types'
 import { categoryDot, hm } from '@/lib/calendar-utils'
 
 export interface EventValues {
@@ -15,6 +15,8 @@ export interface EventValues {
   end_time: string | null
   categories: string[]
   status: PlanStatus
+  // 개인/업무 저장소. 현재 보고 있는 저장소가 기본값이고, 바꾸면 그쪽으로 옮겨진다
+  scope: PlanScope
   // undefined = 건드리지 않음 (서식 있는 본문은 여기서 편집하지 않는다)
   description?: string | null
 }
@@ -22,10 +24,11 @@ export interface EventValues {
 const STATUSES: PlanStatus[] = ['pending', 'in_progress', 'completed', 'on_hold']
 const isRich = (text: string | null) => !!text && /<[a-z][\s\S]*>/i.test(text)
 
-export function EventEditor({ item, initialDate, initialTime, schemaReady, onSave, onDelete, onClose }: {
+export function EventEditor({ item, initialDate, initialTime, currentScope, schemaReady, onSave, onDelete, onClose }: {
   item: PlanItem | null // null 이면 새 일정
   initialDate: string
   initialTime: string | null
+  currentScope: PlanScope
   schemaReady: boolean
   onSave: (values: EventValues) => Promise<void>
   onDelete?: () => void
@@ -38,6 +41,7 @@ export function EventEditor({ item, initialDate, initialTime, schemaReady, onSav
   const [endTime, setEndTime] = useState(hm(item?.end_time) ?? '')
   const [category, setCategory] = useState<string | null>(item?.categories?.[0] ?? null)
   const [status, setStatus] = useState<PlanStatus>(item?.status ?? 'pending')
+  const [scope, setScope] = useState<PlanScope>(item?.scope ?? currentScope)
   const rich = isRich(item?.description ?? null)
   const [memo, setMemo] = useState(rich ? '' : (item?.description ?? ''))
   const [error, setError] = useState<string | null>(null)
@@ -72,6 +76,7 @@ export function EventEditor({ item, initialDate, initialTime, schemaReady, onSav
         // 첫 번째 카테고리만 바꾸고 나머지는 유지
         categories: category ? [category, ...prevCats.slice(1).filter(c => c !== category)] : prevCats.slice(1),
         status,
+        scope,
         ...(rich ? {} : { description: memo.trim() || null }),
       })
     } catch (err) {
@@ -182,6 +187,28 @@ export function EventEditor({ item, initialDate, initialTime, schemaReady, onSav
               ))}
             </div>
           </div>
+
+          {/* 개인/업무 저장소 — 필수과업 일정은 과업 쪽에서 정해지므로 여기서 바꾸지 않는다 */}
+          {!item?.routine_task_id && (
+            <div className="flex gap-2.5">
+              <Layers size={16} className={rowIcon} />
+              <div className="flex-1 flex items-center gap-1.5 flex-wrap">
+                {SCOPE_ORDER.map(s => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setScope(s)}
+                    className={`text-xs px-2.5 py-1 rounded-full transition-all ${SCOPE_CONFIG[s].badge} ${
+                      scope === s ? 'ring-2 ring-offset-1 ring-gray-400 font-semibold' : 'opacity-60 hover:opacity-100'
+                    }`}
+                  >{SCOPE_CONFIG[s].label}</button>
+                ))}
+                {item && scope !== (item.scope ?? currentScope) && (
+                  <span className="text-[11px] text-gray-400">저장하면 {SCOPE_CONFIG[scope].label} 쪽으로 옮겨집니다</span>
+                )}
+              </div>
+            </div>
+          )}
 
           {!rich && (
             <div className="flex gap-2.5">
