@@ -1,278 +1,248 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Plus, RefreshCw, AlertTriangle, X, ChevronDown, ChevronRight } from 'lucide-react'
 import {
-  getRoutineTasks,
-  createRoutineTask,
-  updateRoutineTaskAndApplyToFuture,
-  deleteRoutineTask,
-  toggleRoutineTask,
+  getRoutineTasks, createRoutineTask, updateRoutineTaskAndApplyToFuture, deleteRoutineTask,
+  toggleRoutineTask, fetchRoutineItems, setRoutineItemDone,
 } from '@/lib/routine-api'
-import type { RoutineTask, RoutineCategory } from '@/lib/types'
-import { WEEKDAY_LABELS, SCOPE_CONFIG, scopeToRoutineCategory } from '@/lib/types'
+import type { PlanItem, RoutineTask } from '@/lib/types'
+import { SCOPE_CONFIG, scopeToRoutineCategory } from '@/lib/types'
 import { useScope } from '@/lib/scope'
 import { ScopeToggle } from '@/components/ScopeToggle'
+import { addDays, toKey } from '@/lib/calendar-utils'
+import { routinePhase, routineStats, sortByTaskOrder, weekFromMonday } from '@/lib/routine-utils'
 import { RoutineTaskCard } from '@/components/routine/RoutineTaskCard'
-import { RoutineTaskForm } from '@/components/routine/RoutineTaskForm'
+import { RoutineTaskForm, type RoutineFormData } from '@/components/routine/RoutineTaskForm'
+import { RoutineToday } from '@/components/routine/RoutineToday'
+import { RoutineWeek } from '@/components/routine/RoutineWeek'
 
-type ScheduleFilter = 'all' | 'weekly' | 'monthly'
+const STAT_DAYS = 28      // 달성률을 보는 기간
+const MISSED_DAYS = 7     // "놓친 과업"으로 보여주는 기간
 
-const WEEKDAY_SORT_ORDER = [1, 2, 3, 4, 5, 6, 0]
-
-function getSortKey(task: RoutineTask): number {
-  if (task.schedule_type === 'weekly') {
-    const min = task.weekly_days.reduce((acc, d) => {
-      const idx = WEEKDAY_SORT_ORDER.indexOf(d)
-      return idx < acc ? idx : acc
-    }, 99)
-    return min
-  }
-  return Math.min(...task.monthly_dates)
+function RuleGroup({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
+  if (count === 0) return null
+  return (
+    <div>
+      <p className="px-3 pt-2.5 pb-1 text-[11px] font-semibold text-gray-400">{title} <span className="font-normal">{count}</span></p>
+      <div className="divide-y divide-gray-50">{children}</div>
+    </div>
+  )
 }
 
-const SCHEDULE_FILTERS: { value: ScheduleFilter; label: string }[] = [
-  { value: 'all', label: '전체' },
-  { value: 'weekly', label: '주간' },
-  { value: 'monthly', label: '월간' },
-]
-
+// 필수과업 — 위에서부터: 오늘 체크 → 이번 주 표 → 반복 규칙
 export default function RoutinePage() {
+  const [now, setNow] = useState(() => Date.now())
+  const today = useMemo(() => toKey(new Date(now)), [now])
   const [tasks, setTasks] = useState<RoutineTask[]>([])
+  const [items, setItems] = useState<PlanItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [notice, setNotice] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
-  const [scheduleFilter, setScheduleFilter] = useState<ScheduleFilter>('all')
-  const [loadError, setLoadError] = useState<string | null>(null)
-  // 개인/업무 저장소. 과업의 카테고리가 곧 저장소라서 토글에 맞는 과업만 불러온다
+  const [weekAnchor, setWeekAnchor] = useState<string | null>(null)   // null = 이번 주
+  const [showOff, setShowOff] = useState(false)
+  const [showHelp, setShowHelp] = useState(false)
+  // 개인/업무 저장소. 과업의 구분(카테고리)이 곧 저장소라서 토글에 맞는 과업·회차만 불러온다
   const { scope, ready: scopeReady } = useScope()
   const scopeCategory = scopeToRoutineCategory(scope)
   const scopeLabel = SCOPE_CONFIG[scope].label
 
+  const days = useMemo(() => weekFromMonday(weekAnchor ?? today), [weekAnchor, today])
+  const statFrom = useMemo(() => addDays(today, -(STAT_DAYS - 1)), [today])
+  const rangeFrom = days[0] < statFrom ? days[0] : statFrom
+  const rangeTo = days[6] > today ? days[6] : today
+
+  // 저장소가 바뀌면 이전 저장소의 과업이 잠깐이라도 섞여 보이지 않도록 비우고 다시 불러온다
   useEffect(() => {
-    if (!scopeReady) return
-    let cancelled = false
-    setLoading(true)
     setTasks([])
-    setLoadError(null)
-    getRoutineTasks(scope)
-      .then(list => { if (!cancelled) setTasks(list) })
-      .catch(err => {
-        console.error('[routine load]', err)
-        if (!cancelled) setLoadError('필수과업을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.')
-      })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [scope, scopeReady])
+    setItems([])
+    setLoading(true)
+  }, [scope])
 
-  const handleAdd = async (data: {
-    title: string
-    category: RoutineCategory
-    schedule_type: 'weekly' | 'monthly'
-    weekly_days: number[]
-    monthly_dates: number[]
-    color: string
-    end_date: string
-  }) => {
-    const task = await createRoutineTask({
-      ...data,
-      end_date: data.end_date || null,
-      is_active: false,
-      sort_order: tasks.length,
-    })
-    // 폼에서 다른 카테고리를 골랐다면 그쪽 저장소에만 보인다
-    if (task.category === scopeCategory) setTasks(prev => [...prev, task])
+  const load = useCallback(async () => {
+    if (!scopeReady) return
+    try {
+      const [taskList, itemList] = await Promise.all([
+        getRoutineTasks(scope), fetchRoutineItems(rangeFrom, rangeTo, scope),
+      ])
+      setTasks(taskList)
+      setItems(itemList)
+    } catch (err) {
+      console.error('[routine load]', err)
+      setNotice('불러오지 못했습니다. 잠시 후 다시 시도해 주세요.')
+    } finally {
+      setLoading(false)
+    }
+  }, [rangeFrom, rangeTo, scope, scopeReady])
+
+  useEffect(() => { load() }, [load])
+
+  // 날짜가 바뀌거나 다른 기기에서 체크한 내용 반영
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') { setNow(Date.now()); load() }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
+  }, [load])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 5000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  // ─── 회차 체크 ──────────────────────────────────────────
+  const toggleItem = async (item: PlanItem) => {
+    const done = item.status !== 'completed'
+    setItems(prev => prev.map(i => i.id === item.id ? { ...i, status: done ? 'completed' : 'pending' } : i))
+    try {
+      const saved = await setRoutineItemDone(item.id, done)
+      setItems(prev => prev.map(i => i.id === item.id ? saved : i))
+    } catch (err) {
+      console.error('[routine check]', err)
+      setItems(prev => prev.map(i => i.id === item.id ? item : i))
+      setNotice('저장하지 못했습니다.')
+    }
   }
 
-  const handleUpdate = async (id: string, data: {
-    title: string
-    category: RoutineCategory
-    schedule_type: 'weekly' | 'monthly'
-    weekly_days: number[]
-    monthly_dates: number[]
-    color: string
-    end_date: string
-  }) => {
-    const updated = await updateRoutineTaskAndApplyToFuture(id, {
-      ...data,
-      end_date: data.end_date || null,
-    })
-    // 카테고리를 바꾸면 개인⇄업무 저장소가 바뀌므로 현재 목록에서 빠진다
-    setTasks(prev => updated.category === scopeCategory
-      ? prev.map(t => t.id === id ? updated : t)
-      : prev.filter(t => t.id !== id))
+  // ─── 규칙 추가·수정·켜기·삭제 (회차가 다시 만들어지므로 끝나면 새로 불러온다) ───
+  const guarded = async (fn: () => Promise<void>, failText: string) => {
+    try { await fn() } catch (err) {
+      console.error('[routine rule]', err)
+      setNotice(failText)
+      throw err
+    } finally { await load() }
   }
-
-  const handleToggle = async (id: string, isActive: boolean) => {
-    const updated = await toggleRoutineTask(id, isActive)
-    setTasks(prev => prev.map(t => t.id === id ? updated : t))
-  }
-
-  const handleDelete = async (id: string) => {
+  const handleAdd = (data: RoutineFormData) => guarded(async () => {
+    // 추가하면 바로 켠다 — 저장하고 스위치를 또 켜야 하던 번거로움 제거
+    const task = await createRoutineTask({ ...data, end_date: data.end_date || null, is_active: false, sort_order: tasks.length })
+    await toggleRoutineTask(task.id, true)
+  }, '추가하지 못했습니다.')
+  const handleUpdate = (id: string, data: RoutineFormData) => guarded(async () => {
+    await updateRoutineTaskAndApplyToFuture(id, { ...data, end_date: data.end_date || null })
+  }, '수정하지 못했습니다.')
+  const handleToggle = (id: string, isActive: boolean) => guarded(async () => {
+    await toggleRoutineTask(id, isActive)
+  }, '바꾸지 못했습니다.').catch(() => {})
+  const handleDelete = (id: string) => guarded(async () => {
     await deleteRoutineTask(id)
-    setTasks(prev => prev.filter(t => t.id !== id))
-  }
+  }, '삭제하지 못했습니다.').catch(() => {})
 
-  const filteredTasks = useMemo(() => {
-    if (scheduleFilter === 'all') return tasks
-    return tasks
-      .filter(t => t.schedule_type === scheduleFilter)
-      .sort((a, b) => getSortKey(a) - getSortKey(b))
-  }, [tasks, scheduleFilter])
+  // ─── 화면용 계산 ────────────────────────────────────────
+  const taskById = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks])
+  // 과업과 회차는 이미 현재 저장소로 걸러져 왔다. 과업이 없는 회차(다른 저장소로 옮겨진 과업 등)만 뺀다
+  const shownItems = useMemo(
+    () => sortByTaskOrder(items.filter(i => taskById.has(i.routine_task_id ?? '')), tasks),
+    [items, tasks, taskById],
+  )
+  const todayItems = shownItems.filter(i => i.period_key === today)
+  const missedFrom = addDays(today, -MISSED_DAYS)
+  const missedItems = shownItems
+    .filter(i => i.period_key < today && i.period_key >= missedFrom && i.status !== 'completed')
+    .reverse()
+  const stats = useMemo(() => routineStats(items, statFrom, today), [items, statFrom, today])
 
-  const activeCount = tasks.filter(t => t.is_active).length
-  const filteredActiveCount = filteredTasks.filter(t => t.is_active).length
-  const activeTasks = filteredTasks.filter(t => t.is_active)
-  const inactiveTasks = filteredTasks.filter(t => !t.is_active)
+  const shownTasks = tasks
+  const onTasks = shownTasks.filter(t => routinePhase(t, today) === 'on')
+  const weekly = onTasks.filter(t => t.schedule_type === 'weekly')
+  const monthly = onTasks.filter(t => t.schedule_type === 'monthly')
+  const offTasks = shownTasks.filter(t => routinePhase(t, today) !== 'on')
+  const endedCount = offTasks.filter(t => routinePhase(t, today) === 'ended').length
+
+  const card = (task: RoutineTask) => (
+    <RoutineTaskCard
+      key={task.id} task={task} today={today} stat={stats.get(task.id)}
+      onToggle={handleToggle} onUpdate={handleUpdate} onDelete={handleDelete}
+    />
+  )
 
   return (
-    <div className="max-w-2xl mx-auto">
-      {/* 헤더 */}
-      <div className="mb-5">
-        <div className="flex items-start justify-between gap-3 mb-3 flex-wrap">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold text-gray-900">필수과업</h1>
-            <p className="text-sm text-gray-500 mt-0.5">종료일까지 설정한 요일/날짜에 자동으로 일정이 생성됩니다</p>
-          </div>
-          <div className="flex items-center gap-2 ml-auto">
-            <ScopeToggle />
-            <button
-              onClick={() => setAddOpen(true)}
-              className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl px-4 py-2 text-sm font-medium transition-colors"
-            >
-              <span className="text-base leading-none">+</span>
-              추가
-            </button>
-          </div>
-        </div>
-
-        {activeCount > 0 && (
-          <div className="bg-orange-50 border border-orange-100 rounded-xl px-4 py-2.5 flex items-center gap-2 mb-3">
-            <span className="w-2 h-2 bg-orange-500 rounded-full flex-shrink-0 animate-pulse" />
-            <p className="text-sm text-orange-700 font-medium">
-              {scopeLabel} 과업 {activeCount}개가 활성화되어 종료일까지 일정을 자동 생성 중
-            </p>
-          </div>
-        )}
-
-        {loadError && (
-          <div className="bg-red-50 border border-red-100 rounded-xl px-4 py-2.5 text-sm text-red-700 mb-3">{loadError}</div>
-        )}
-
-        {/* 주기 필터 */}
-        <div className="flex gap-2 mt-2">
-          {SCHEDULE_FILTERS.map(f => (
-            <button
-              key={f.value}
-              onClick={() => setScheduleFilter(f.value)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                scheduleFilter === f.value
-                  ? 'bg-gray-800 text-white border-gray-800'
-                  : 'bg-white text-gray-500 border-gray-200 hover:border-gray-300'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+    <div className="max-w-5xl mx-auto">
+      <div className="flex items-center gap-2 mb-3 flex-wrap">
+        <h1 className="text-xl font-bold text-gray-900">필수과업</h1>
+        {/* 개인/업무 전환 — 업무현황·캘린더와 같은 토글. 과업의 구분이 곧 저장소다 */}
+        <ScopeToggle className="ml-1" />
+        <button
+          onClick={() => setAddOpen(true)}
+          className="ml-auto flex items-center gap-1 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg px-3 py-2"
+        ><Plus size={14} />추가</button>
       </div>
 
-      {/* 과업 목록 */}
+      {notice && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-md flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 shadow-lg">
+          <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+          <span className="flex-1">{notice}</span>
+          <button onClick={() => setNotice(null)} className="text-red-400 hover:text-red-600"><X size={14} /></button>
+        </div>
+      )}
+
       {loading ? (
-        <div className="text-center py-12 text-gray-400">불러오는 중...</div>
-      ) : filteredTasks.length === 0 ? (
-        <div className="text-center py-14 bg-white rounded-2xl border border-dashed border-gray-200">
-          <div className="flex justify-center mb-3"><RefreshCw size={20} /></div>
-          {tasks.length === 0 ? (
-            <>
-              <p className="text-gray-600 font-medium">등록된 {scopeLabel} 필수과업이 없습니다</p>
-              <p className="text-sm text-gray-400 mt-1 mb-4">반복할 업무와 종료일을 설정해보세요</p>
-              <button
-                onClick={() => setAddOpen(true)}
-                className="bg-orange-500 text-white rounded-xl px-5 py-2 text-sm font-medium hover:bg-orange-600 transition-colors"
-              >
-                첫 번째 필수과업 추가
-              </button>
-            </>
-          ) : (
-            <p className="text-gray-500 font-medium">해당 조건의 과업이 없습니다</p>
-          )}
+        <div className="text-center py-16 text-gray-400 text-sm">불러오는 중...</div>
+      ) : tasks.length === 0 ? (
+        <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-200">
+          <RefreshCw size={20} className="mx-auto mb-3 text-gray-300" />
+          <p className="text-sm text-gray-600 font-medium">등록된 {scopeLabel} 필수과업이 없습니다</p>
+          <p className="text-xs text-gray-400 mt-1 mb-4">매주·매월 반복하는 일을 등록하면 날짜마다 자동으로 잡힙니다</p>
+          <button onClick={() => setAddOpen(true)} className="bg-orange-500 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-orange-600">
+            첫 필수과업 추가
+          </button>
         </div>
       ) : (
-        <div className="space-y-4">
-          {activeTasks.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-gray-400 px-1">활성화됨 ({filteredActiveCount})</p>
-              {activeTasks.map(task => (
-                <RoutineTaskCard
-                  key={task.id}
-                  task={task}
-                  onToggle={handleToggle}
-                  onUpdate={handleUpdate}
-                  onDelete={handleDelete}
-                />
-              ))}
+        <div className="lg:grid lg:grid-cols-2 lg:gap-4 lg:items-start space-y-3 lg:space-y-0">
+          <div className="space-y-3">
+            <RoutineToday
+              todayItems={todayItems} missedItems={missedItems} missedDays={MISSED_DAYS}
+              taskById={taskById} onToggle={toggleItem}
+            />
+            <RoutineWeek
+              days={days} today={today} tasks={shownTasks} items={shownItems}
+              isThisWeek={weekAnchor === null || days.includes(today)}
+              onStep={dir => setWeekAnchor(addDays(days[0], 7 * dir))}
+              onThisWeek={() => setWeekAnchor(null)}
+              onToggle={toggleItem}
+            />
+          </div>
+
+          <section className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+            <div className="flex items-baseline gap-2 px-3 pt-3">
+              <h2 className="text-sm font-bold text-gray-900">반복 규칙</h2>
+              <span className="text-[11px] text-gray-400">켜짐 {onTasks.length}개 · 오른쪽 숫자는 최근 4주 달성률</span>
             </div>
-          )}
-          {inactiveTasks.length > 0 && (
-            <div className="space-y-2">
-              {activeTasks.length > 0 && (
-                <p className="text-xs font-semibold text-gray-400 px-1 mt-2">비활성화됨</p>
+            {onTasks.length === 0 && <p className="px-3 py-3 text-xs text-gray-400">켜져 있는 필수과업이 없습니다</p>}
+            <RuleGroup title="요일마다" count={weekly.length}>{weekly.map(card)}</RuleGroup>
+            <RuleGroup title="매월 날짜" count={monthly.length}>{monthly.map(card)}</RuleGroup>
+
+            {offTasks.length > 0 && (
+              <div className="border-t border-gray-100 mt-1">
+                <button onClick={() => setShowOff(v => !v)} className="w-full flex items-center gap-1 px-3 py-2 text-left text-[11px] font-semibold text-gray-500 hover:bg-gray-50">
+                  {showOff ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  꺼짐·종료 {offTasks.length}개
+                  {endedCount > 0 && <span className="font-medium text-red-500 ml-1">종료일 지남 {endedCount}개</span>}
+                </button>
+                {showOff && <div className="divide-y divide-gray-50 border-t border-gray-50">{offTasks.map(card)}</div>}
+              </div>
+            )}
+
+            <div className="border-t border-gray-100">
+              <button onClick={() => setShowHelp(v => !v)} className="w-full flex items-center gap-1 px-3 py-2 text-left text-[11px] text-gray-400 hover:bg-gray-50">
+                {showHelp ? <ChevronDown size={13} /> : <ChevronRight size={13} />}사용 방법
+              </button>
+              {showHelp && (
+                <ul className="px-3 pb-3 space-y-1 text-[11px] text-gray-500 leading-relaxed">
+                  <li><b className="text-gray-700">추가</b> — 저장하면 바로 켜지고, 오늘부터 종료일까지 해당 요일·날짜에 회차가 만들어집니다.</li>
+                  <li><b className="text-gray-700">끄기</b> — 오늘 이후 미완료 회차가 지워집니다. 지난 기록과 완료한 회차는 남습니다.</li>
+                  <li><b className="text-gray-700">수정</b> — 오늘 이후 미완료 회차가 새 설정으로 다시 만들어집니다.</li>
+                  <li><b className="text-gray-700">확인</b> — 체크는 이 화면에서 하고, 캘린더에서는 주황색으로 함께 보입니다. 업무현황에는 나오지 않습니다.</li>
+                </ul>
               )}
-              {inactiveTasks.map(task => (
-                <RoutineTaskCard
-                  key={task.id}
-                  task={task}
-                  onToggle={handleToggle}
-                  onUpdate={handleUpdate}
-                  onDelete={handleDelete}
-                />
-              ))}
             </div>
-          )}
+          </section>
         </div>
       )}
 
-      {/* 사용 방법 안내 */}
-      {tasks.length > 0 && (
-        <div className="mt-6 bg-gray-50 rounded-2xl p-4 border border-gray-100">
-          <p className="text-xs font-semibold text-gray-600 mb-2">사용 방법</p>
-          <ul className="space-y-2 text-xs text-gray-500">
-            <li className="flex items-start gap-1.5">
-              <span className="text-orange-500 font-bold flex-shrink-0 mt-0.5">생성</span>
-              <span>과업 이름, 반복 요일/날짜, <strong>종료일</strong>을 설정 후 저장합니다</span>
-            </li>
-            <li className="flex items-start gap-1.5">
-              <span className="text-orange-500 font-bold flex-shrink-0 mt-0.5">켜기</span>
-              <span>스위치를 켜면 오늘부터 종료일까지 해당 요일/날짜에 일정이 한꺼번에 생성됩니다</span>
-            </li>
-            <li className="flex items-start gap-1.5">
-              <span className="text-gray-400 font-bold flex-shrink-0 mt-0.5">끄기</span>
-              <span>오늘 이후 미완료 일정이 삭제됩니다. 과거 기록과 완료된 일정은 보존됩니다</span>
-            </li>
-            <li className="flex items-start gap-1.5">
-              <span className="text-blue-500 font-bold flex-shrink-0 mt-0.5">수정</span>
-              <span>제목·주기·종료일을 수정하면 오늘 이후 미완료 일정이 새 설정으로 자동 반영됩니다. 과거 이력은 그대로 유지됩니다</span>
-            </li>
-            <li className="flex items-start gap-1.5">
-              <span className="text-red-400 font-bold flex-shrink-0 mt-0.5">삭제</span>
-              <span>오늘 이후 미완료 일정만 삭제됩니다. 과거 완료 이력은 보존됩니다</span>
-            </li>
-            <li className="flex items-start gap-1.5">
-              <span className="text-green-500 font-bold flex-shrink-0 mt-0.5">확인</span>
-              <span>일일 계획 탭에서 주황색 테두리로 필수과업 일정을 확인할 수 있습니다</span>
-            </li>
-          </ul>
-        </div>
-      )}
-
-      {/* key=scope: 저장소를 바꾸면 폼이 새로 만들어져 기본 카테고리가 따라간다 */}
-      <RoutineTaskForm
-        key={scope}
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        defaultCategory={scopeCategory}
-        onSubmit={handleAdd}
-      />
+      {addOpen && <RoutineTaskForm open onOpenChange={setAddOpen} defaultCategory={scopeCategory} onSubmit={handleAdd} mode="add" />}
     </div>
   )
 }

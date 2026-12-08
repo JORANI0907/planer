@@ -1,11 +1,14 @@
 'use client'
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { ListTodo, Zap, CheckCircle2, AlertTriangle, ChevronDown, ChevronRight, ArrowRight, StickyNote, History, X } from 'lucide-react'
+import { ListTodo, Zap, CheckCircle2, AlertTriangle, ChevronDown, ChevronRight, ArrowRight, StickyNote, History, X, RefreshCw } from 'lucide-react'
+import Link from 'next/link'
 import { DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
 import { createPlanItem, updatePlanItem, deletePlanItem, getTasksForItem, getTasksForItems, createTask } from '@/lib/api'
-import { fetchControlPool, fetchCompletedHistory, dayKey, addDays, startOfToday } from '@/lib/control-api'
+import {
+  fetchControlPool, fetchCompletedHistory, dayKey, addDays, startOfToday, STALE_DAYS,
+} from '@/lib/control-api'
 import { TODO_PERIOD_KEY, SCOPE_CONFIG, otherScope } from '@/lib/types'
 import type { PlanItem, PlanItemTask } from '@/lib/types'
 import { useUndo } from '@/lib/undo-stack'
@@ -19,6 +22,22 @@ type TasksChange = (itemId: string, tasks: PlanItemTask[]) => void
 
 const bySort = (a: PlanItem, b: PlanItem) =>
   a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)
+
+// 날짜순: 날짜 있는 것이 먼저(빠른 날짜부터), 날짜 없는 것은 뒤
+const byDate = (a: PlanItem, b: PlanItem) => {
+  const da = a.level === 'daily' ? a.period_key : '9999', db = b.level === 'daily' ? b.period_key : '9999'
+  return da.localeCompare(db) || (a.scheduled_time ?? '99').localeCompare(b.scheduled_time ?? '99') || bySort(a, b)
+}
+
+type SortMode = 'manual' | 'date'
+type ListFilter = 'all' | 'today' | 'dated' | 'undated'
+const SORT_KEY = 'planner-control-sort'
+const FILTERS: { key: ListFilter; label: string }[] = [
+  { key: 'all', label: '전체' },
+  { key: 'today', label: '오늘' },
+  { key: 'dated', label: '날짜 있음' },
+  { key: 'undated', label: '날짜 없음' },
+]
 
 // ─── 접을 수 있는 묶음 ────────────────────────────────────────
 function Section({ title, count, tone = 'gray', defaultOpen = true, hint, children }: {
@@ -105,7 +124,9 @@ export function ControlBoard() {
   const [notice, setNotice] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [newTitle, setNewTitle] = useState('')
-  const [addTarget, setAddTarget] = useState<'today' | 'memo'>('today')
+  const [addToday, setAddToday] = useState(false)
+  const [sortMode, setSortMode] = useState<SortMode>('manual')
+  const [filter, setFilter] = useState<ListFilter>('all')
   const [history, setHistory] = useState<PlanItem[] | null>(null)
   const [busy, setBusy] = useState(false)
   const { push: pushUndo } = useUndo()
@@ -126,7 +147,7 @@ export function ControlBoard() {
   const load = useCallback(async () => {
     if (!scopeReady) return
     try {
-      const data = await fetchControlPool(today, scope)
+      const data = await fetchControlPool(scope)
       setPool(data.items)
       setSchemaReady(data.schemaReady)
       // 세부 내용은 미리보기에만 쓰이므로 실패해도 보드 자체는 보여준다
@@ -142,9 +163,18 @@ export function ControlBoard() {
     } finally {
       setLoading(false)
     }
-  }, [today, scope, scopeReady])
+  }, [scope, scopeReady])
 
   useEffect(() => { load() }, [load])
+
+  // 마지막으로 쓰던 정렬 복원
+  useEffect(() => {
+    try { if (localStorage.getItem(SORT_KEY) === 'date') setSortMode('date') } catch { /* 기본 정렬 */ }
+  }, [])
+  const changeSort = (next: SortMode) => {
+    setSortMode(next)
+    try { localStorage.setItem(SORT_KEY, next) } catch { /* 무시 */ }
+  }
 
   // 안내 문구는 화면을 어디까지 내렸든 보이게 위에 띄우고, 잠시 뒤 자동으로 닫는다
   useEffect(() => {
@@ -166,11 +196,14 @@ export function ControlBoard() {
   // ─── 분류 ───────────────────────────────────────────────
   const groups = useMemo(() => {
     const todayStart = startOfToday().getTime()
+    // open = "전"에 보이는 전체 목록 / stale = 날짜가 오래 지난 것 / today = 오늘 날짜가 걸린 것(마감 정리·완료율용)
     const g = {
-      today: [] as PlanItem[], overdue: [] as PlanItem[], upcoming: [] as PlanItem[],
-      memo: [] as PlanItem[], doing: [] as PlanItem[], done: [] as PlanItem[],
+      open: [] as PlanItem[], stale: [] as PlanItem[], today: [] as PlanItem[],
+      doing: [] as PlanItem[], done: [] as PlanItem[],
     }
+    const staleBefore = addDays(today, -STALE_DAYS)
     for (const item of pool) {
+      if (item.routine_task_id) continue
       if (item.status === 'in_progress') { g.doing.push(item); continue }
       if (item.status === 'completed') {
         const doneToday =
@@ -182,25 +215,34 @@ export function ControlBoard() {
       }
       // 여러 날 일정은 기간 안에 있으면 오늘 일로 본다
       const spansToday = item.period_key < today && !!item.end_date && item.end_date >= today
-      if (item.level === 'todo') g.memo.push(item)
-      else if (item.period_key === today || spansToday) g.today.push(item)
-      else if (item.period_key < today) g.overdue.push(item)
-      else g.upcoming.push(item)
+      const isToday = item.level === 'daily' && (item.period_key === today || spansToday)
+      if (isToday) g.today.push(item)
+      if (item.level === 'daily' && !spansToday && item.period_key < staleBefore) g.stale.push(item)
+      else g.open.push(item)
     }
-    g.today.sort((a, b) =>
-      (a.scheduled_time ?? '99').localeCompare(b.scheduled_time ?? '99') || bySort(a, b))
-    g.memo.sort(bySort)
-    g.overdue.sort((a, b) => b.period_key.localeCompare(a.period_key) || bySort(a, b))
-    g.upcoming.sort((a, b) => a.period_key.localeCompare(b.period_key) || bySort(a, b))
+    g.open.sort(sortMode === 'date' ? byDate : bySort)
+    g.stale.sort((a, b) => b.period_key.localeCompare(a.period_key) || bySort(a, b))
     // 진행 중은 사용자가 드래그로 정한 순서(sort_order)를 우선하고, 같으면 먼저 시작한 것부터
     g.doing.sort((a, b) =>
       a.sort_order - b.sort_order ||
       (a.started_at ?? a.updated_at).localeCompare(b.started_at ?? b.updated_at))
     g.done.sort((a, b) => (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at))
     return g
-  }, [pool, sessionDone, today])
+  }, [pool, sessionDone, today, sortMode])
 
-  const beforeCount = groups.today.length + groups.overdue.length + groups.memo.length
+  const visible = useMemo(() => groups.open.filter(item => {
+    if (filter === 'today') return groups.today.includes(item)
+    if (filter === 'dated') return item.level === 'daily'
+    if (filter === 'undated') return item.level !== 'daily'
+    return true
+  }), [groups, filter])
+  const filterCount = (key: ListFilter) =>
+    key === 'all' ? groups.open.length
+      : key === 'today' ? groups.today.length
+      : groups.open.filter(i => (i.level === 'daily') === (key === 'dated')).length
+
+  // 오래 지난 일정은 접어 두는 묶음이라 개수에 넣지 않는다
+  const beforeCount = groups.open.length
   const remaining = groups.today.length + groups.doing.length
   const rate = groups.done.length + remaining === 0
     ? null
@@ -310,15 +352,16 @@ export function ControlBoard() {
     const title = newTitle.trim()
     if (!title) return
     setNewTitle('')
-    const toToday = addTarget === 'today'
-    const siblings = toToday ? groups.today : groups.memo
+    const toToday = addToday
+    // 새 업무는 목록 맨 위에 둔다
+    const top = groups.open.reduce((m, i) => Math.min(m, i.sort_order), 0) - 1
     try {
       const item = await createPlanItem({
         title,
         level: toToday ? 'daily' : 'todo',
         period_key: toToday ? today : TODO_PERIOD_KEY,
         description: null, categories: [], status: 'pending', priority: 'medium',
-        sort_order: siblings.reduce((m, i) => Math.max(m, i.sort_order + 1), 0),
+        sort_order: top,
         scope,
       })
       setPool(prev => [...prev, item])
@@ -331,9 +374,11 @@ export function ControlBoard() {
 
   const handleReorder = async (ordered: PlanItem[]) => {
     const order = new Map(ordered.map((item, idx) => [item.id, idx]))
+    // 순서 값이 실제로 달라지는 것만 저장한다 (목록이 길어도 저장 요청을 줄임)
+    const changed = ordered.filter((item, idx) => item.sort_order !== idx)
     setPool(prev => prev.map(i => order.has(i.id) ? { ...i, sort_order: order.get(i.id)! } : i))
     try {
-      await Promise.all(ordered.map((item, idx) => updatePlanItem(item.id, { sort_order: idx })))
+      await Promise.all(changed.map(item => updatePlanItem(item.id, { sort_order: order.get(item.id)! })))
     } catch {
       setNotice('순서 저장에 실패했습니다.')
       load()
@@ -343,10 +388,8 @@ export function ControlBoard() {
   const sortableProps = { today, now, actions, onReorder: handleReorder, tasksByItem, onTasksChange }
 
   // ─── 마감 정리: 못 끝낸 일을 한 번에 넘긴다 ──────────────
-  // 필수과업은 날짜에 묶인 반복 일정이라 넘기면 다음 날 것과 중복되므로 제외
-  const leftovers = groups.today.filter(i => !i.routine_task_id)
-  const routineLeft = groups.today.length - leftovers.length
-  const overdueLeft = groups.overdue.filter(i => !i.routine_task_id)
+  // 오늘 날짜가 걸린 미완료 업무만 대상 (필수과업은 업무현황에 없음)
+  const leftovers = groups.today
 
   const carryOver = async (target: 'tomorrow' | 'memo', leftovers: PlanItem[]) => {
     if (leftovers.length === 0 || busy) return
@@ -361,7 +404,7 @@ export function ControlBoard() {
         ? { level: 'daily', period_key: tomorrow, sort_order: 500 + idx }
         : { level: 'todo', period_key: TODO_PERIOD_KEY, sort_order: 500 + idx, scheduled_time: null })))
       pushUndo({
-        label: `${leftovers.length}개를 ${target === 'tomorrow' ? '내일로' : '메모로'} 넘김`,
+        label: `${leftovers.length}개를 ${target === 'tomorrow' ? '내일로 넘김' : '날짜 해제'}`,
         restore: async () => {
           await Promise.all(snapshots.map(({ id, ...rest }) => updatePlanItem(id, rest)))
           await load()
@@ -448,7 +491,7 @@ export function ControlBoard() {
                 value={newTitle}
                 onChange={e => setNewTitle(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleAdd() }}
-                placeholder={addTarget === 'today' ? `오늘 ${scopeLabel} 할 일 입력 후 Enter...` : `${scopeLabel} 메모 입력 후 Enter...`}
+                placeholder={`${scopeLabel} 할 일 입력 후 Enter...`}
                 className="flex-1 min-w-0 text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-300"
               />
               <button
@@ -457,31 +500,60 @@ export function ControlBoard() {
                 className="bg-gray-900 hover:bg-gray-700 text-white rounded-xl px-4 py-2 text-sm font-medium disabled:opacity-40"
               >추가</button>
             </div>
-            <div className="flex items-center gap-1 mt-2">
-              {(['today', 'memo'] as const).map(target => (
+            <label className="flex items-center gap-1.5 mt-2 text-[11px] text-gray-500 cursor-pointer select-none w-fit">
+              <input type="checkbox" checked={addToday} onChange={e => setAddToday(e.target.checked)} className="accent-blue-600" />
+              오늘 날짜로 추가 <span className="text-gray-400">· 끄면 날짜 없이</span>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-1 flex-wrap mb-2">
+            {FILTERS.map(f => (
+              <button
+                key={f.key}
+                onClick={() => setFilter(f.key)}
+                className={`text-[11px] font-medium px-2.5 py-1 rounded-lg transition-colors ${
+                  filter === f.key ? 'bg-gray-900 text-white' : 'bg-white border border-gray-200 text-gray-500 hover:text-gray-800'
+                }`}
+              >{f.label} <span className={filter === f.key ? 'text-gray-300' : 'text-gray-400'}>{filterCount(f.key)}</span></button>
+            ))}
+            <div className="ml-auto flex items-center bg-gray-100 rounded-lg p-0.5">
+              {(['manual', 'date'] as const).map(mode => (
                 <button
-                  key={target}
-                  onClick={() => setAddTarget(target)}
-                  className={`text-[11px] font-medium px-2.5 py-1 rounded-lg transition-colors ${
-                    addTarget === target ? 'bg-blue-50 text-blue-700' : 'text-gray-400 hover:text-gray-600'
+                  key={mode}
+                  onClick={() => changeSort(mode)}
+                  className={`text-[11px] font-medium px-2 py-1 rounded-md transition-all ${
+                    sortMode === mode ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'
                   }`}
-                >{target === 'today' ? '오늘 일정으로' : '메모로 (날짜 없음)'}</button>
+                >{mode === 'manual' ? '내 순서' : '날짜순'}</button>
               ))}
             </div>
           </div>
 
           <div className="space-y-4">
-            <Section title="오늘" count={groups.today.length}>
-              {groups.today.length === 0
-                ? <Empty>오늘 예정된 {scopeLabel} 일이 없습니다</Empty>
-                : <SortableCards items={groups.today} {...sortableProps} />}
-            </Section>
-            {/* 밀린 일·다가오는 일은 "전"에서 보이지 않는다. 밀린 일은 "후"의 마감 정리로만 처리 */}
-            <Section title="메모" count={groups.memo.length} hint="날짜 없음">
-              {groups.memo.length === 0
-                ? <Empty>생각·아이디어를 메모로 모아두세요</Empty>
-                : <SortableCards items={groups.memo} {...sortableProps} />}
-            </Section>
+            <div className="space-y-2">
+              {visible.length === 0 ? (
+                <Empty>{groups.open.length === 0 ? `${scopeLabel} 할 일을 추가해 보세요` : '해당하는 업무가 없습니다'}</Empty>
+              ) : sortMode === 'manual' && filter === 'all' ? (
+                <SortableCards items={visible} {...sortableProps} />
+              ) : visible.map(item => (
+                <TaskCard key={item.id} zone="before" {...cardProps(item)} />
+              ))}
+            </div>
+            {groups.stale.length > 0 && (
+              <Section title="오래 지난 일정" count={groups.stale.length} tone="red" defaultOpen={false} hint={`날짜가 ${STALE_DAYS}일 넘게 지남`}>
+                <button
+                  onClick={() => carryOver('memo', groups.stale)}
+                  disabled={busy}
+                  className="w-full text-[11px] font-medium py-1.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 disabled:opacity-40"
+                >{groups.stale.length}개 모두 날짜 해제 (목록으로 올리기)</button>
+                {groups.stale.map(item => (
+                  <TaskCard key={item.id} zone="before" {...cardProps(item)} />
+                ))}
+              </Section>
+            )}
+            <Link href="/routine" className="flex items-center gap-1.5 text-[11px] text-gray-400 hover:text-orange-600 w-fit">
+              <RefreshCw size={11} />반복되는 필수과업은 필수과업 탭에서 확인합니다
+            </Link>
           </div>
         </section>
 
@@ -508,7 +580,7 @@ export function ControlBoard() {
           {colHead('after')}
           <div className="bg-white rounded-2xl border border-gray-200 p-3 mb-3">
             <div className="flex items-baseline justify-between mb-1.5">
-              <span className="text-xs font-semibold text-gray-600">오늘 완료</span>
+              <span className="text-xs font-semibold text-gray-600" title="오늘 완료한 일 / (오늘 완료 + 진행 중 + 오늘 날짜인 일)">오늘 완료</span>
               <span className="text-xs text-gray-500">
                 <b className="text-gray-900 text-sm">{groups.done.length}</b>
                 {' / '}{groups.done.length + remaining}
@@ -520,34 +592,22 @@ export function ControlBoard() {
             </div>
           </div>
 
-          {(leftovers.length > 0 || routineLeft > 0 || overdueLeft.length > 0) && (
+          {leftovers.length > 0 && (
             <div className="bg-white rounded-2xl border border-gray-200 p-3 mb-3">
               <p className="text-xs font-semibold text-gray-600">마감 정리</p>
-              <p className="text-[11px] text-gray-400 mt-0.5">
-                오늘 시작하지 못한 일 {leftovers.length}개
-                {routineLeft > 0 && ` (필수과업 ${routineLeft}개는 제외)`}
-              </p>
-              {leftovers.length > 0 && (
-                <div className="flex gap-1.5 mt-2">
-                  <button
-                    onClick={() => carryOver('tomorrow', leftovers)}
-                    disabled={busy}
-                    className="flex-1 text-xs font-semibold py-2 rounded-lg bg-gray-900 text-white hover:bg-gray-700 disabled:opacity-40 flex items-center justify-center gap-1"
-                  ><ArrowRight size={13} />모두 내일로</button>
-                  <button
-                    onClick={() => carryOver('memo', leftovers)}
-                    disabled={busy}
-                    className="flex-1 text-xs font-semibold py-2 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-40 flex items-center justify-center gap-1"
-                  ><StickyNote size={13} />모두 메모로</button>
-                </div>
-              )}
-              {overdueLeft.length > 0 && (
+              <p className="text-[11px] text-gray-400 mt-0.5">오늘 날짜인데 시작하지 못한 일 {leftovers.length}개</p>
+              <div className="flex gap-1.5 mt-2">
                 <button
-                  onClick={() => carryOver('memo', overdueLeft)}
+                  onClick={() => carryOver('tomorrow', leftovers)}
                   disabled={busy}
-                  className="mt-2 w-full text-[11px] font-medium py-1.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 disabled:opacity-40"
-                >밀린 일 {overdueLeft.length}개를 메모로 정리</button>
-              )}
+                  className="flex-1 text-xs font-semibold py-2 rounded-lg bg-gray-900 text-white hover:bg-gray-700 disabled:opacity-40 flex items-center justify-center gap-1"
+                ><ArrowRight size={13} />모두 내일로</button>
+                <button
+                  onClick={() => carryOver('memo', leftovers)}
+                  disabled={busy}
+                  className="flex-1 text-xs font-semibold py-2 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-40 flex items-center justify-center gap-1"
+                ><StickyNote size={13} />모두 날짜 해제</button>
+              </div>
             </div>
           )}
 

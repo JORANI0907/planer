@@ -10,7 +10,6 @@ export async function middleware(req: NextRequest) {
   if (
     pathname.startsWith('/login') ||
     pathname.startsWith('/api/auth') ||
-    pathname.startsWith('/api/telegram') ||
     pathname.startsWith('/api/slack') ||
     // 캘린더 구독 주소: 라우트가 주소의 비밀 키를 직접 검사한다
     pathname.startsWith('/api/calendar/feed') ||

@@ -141,7 +141,10 @@ export async function updateRoutineTaskAndApplyToFuture(
   updates: Partial<Omit<RoutineTask, 'id' | 'created_at' | 'updated_at'>>
 ): Promise<RoutineTask> {
   await deleteFutureSchedules(id)
-  const updated = await updateRoutineTask(id, updates)
+  const cleaned = updates.schedule_type === 'weekly' ? { ...updates, monthly_dates: [] }
+    : updates.schedule_type === 'monthly' ? { ...updates, weekly_days: [] }
+    : updates
+  const updated = await updateRoutineTask(id, cleaned)
   if (updated.is_active) {
     await generateRoutineSchedule(updated)
   }
@@ -164,6 +167,25 @@ export async function toggleRoutineTask(
     await generateRoutineSchedule(updated)
   }
   return updated
+}
+
+/** from~to 사이의 필수과업 회차 (필수과업 탭의 오늘·이번 주·달성률) */
+export async function fetchRoutineItems(from: string, to: string, scope: PlanScope): Promise<PlanItem[]> {
+  const { data, error } = await supabase.from('plan_items').select('*')
+    .eq('scope', scope)
+    .eq('level', 'daily').not('routine_task_id', 'is', null)
+    .gte('period_key', from).lte('period_key', to)
+    .order('period_key').order('sort_order').limit(2000)
+  if (error) throw error
+  return data ?? []
+}
+
+/** 회차 완료 / 완료 취소 */
+export async function setRoutineItemDone(id: string, done: boolean): Promise<PlanItem> {
+  const { data, error } = await supabase.from('plan_items')
+    .update({ status: done ? 'completed' : 'pending' }).eq('id', id).select().single()
+  if (error) throw error
+  return data
 }
 
 /** 필수과업으로 생성된 daily 항목인지 확인 */

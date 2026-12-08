@@ -20,6 +20,13 @@ import { EventEditor, type EventValues } from './EventEditor'
 type PlanUpdates = Parameters<typeof updatePlanItem>[1]
 
 const VIEW_KEY = 'planner-calendar-view'
+// 캘린더는 업무현황(일반 업무)과 필수과업을 합쳐 보여준다 — 종류별로 켜고 끌 수 있다
+const SOURCE_KEY = 'planner-calendar-sources'
+type Source = 'work' | 'routine'
+const SOURCES: { key: Source; label: string; dot: string }[] = [
+  { key: 'work', label: '업무현황', dot: 'bg-sky-500' },
+  { key: 'routine', label: '필수과업', dot: 'bg-orange-500' },
+]
 const VIEWS: { key: CalView; label: string }[] = [
   { key: 'month', label: '월' },
   { key: 'week', label: '주' },
@@ -40,7 +47,8 @@ export function CalendarApp() {
   const [view, setView] = useState<CalView>('month')
   const [cursor, setCursor] = useState(() => toKey(new Date()))
   const [selectedDay, setSelectedDay] = useState<string>(() => toKey(new Date()))
-  const [items, setItems] = useState<PlanItem[]>([])
+  const [allItems, setItems] = useState<PlanItem[]>([])
+  const [sources, setSources] = useState<Record<Source, boolean>>({ work: true, routine: true })
   const [schemaReady, setSchemaReady] = useState(true)
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState<string | null>(null)
@@ -66,6 +74,34 @@ export function CalendarApp() {
       if (saved && VIEWS.some(v => v.key === saved)) setView(saved)
     } catch { /* 저장소를 못 쓰는 환경이면 기본 보기 */ }
   }, [])
+
+  // 마지막으로 쓰던 필터 복원
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SOURCE_KEY) ?? 'null')
+      if (saved && typeof saved === 'object') {
+        setSources({ work: saved.work !== false, routine: saved.routine !== false })
+      }
+    } catch { /* 기본값: 둘 다 표시 */ }
+  }, [])
+
+  const toggleSource = (key: Source) => {
+    setSources(prev => {
+      const next = { ...prev, [key]: !prev[key] }
+      try { localStorage.setItem(SOURCE_KEY, JSON.stringify(next)) } catch { /* 무시 */ }
+      return next
+    })
+  }
+
+  // 화면에 그리는 일정 (필터 적용)
+  const items = useMemo(
+    () => allItems.filter(i => (i.routine_task_id ? sources.routine : sources.work)),
+    [allItems, sources],
+  )
+  const sourceCount = useMemo(() => ({
+    work: allItems.filter(i => !i.routine_task_id).length,
+    routine: allItems.filter(i => !!i.routine_task_id).length,
+  }), [allItems])
 
   const changeView = (next: CalView) => {
     setView(next)
@@ -172,7 +208,7 @@ export function CalendarApp() {
   }
 
   const nextSortOrder = (day: string) =>
-    items.filter(i => i.period_key === day).reduce((m, i) => Math.max(m, i.sort_order + 1), 0)
+    allItems.filter(i => i.period_key === day).reduce((m, i) => Math.max(m, i.sort_order + 1), 0)
 
   const createItem = async (
     values: Omit<EventValues, 'status' | 'categories' | 'scope'> & Partial<Pick<EventValues, 'status' | 'categories' | 'scope'>>,
@@ -307,6 +343,26 @@ export function CalendarApp() {
             className="flex items-center gap-1 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg px-3 py-2"
           ><Plus size={14} />일정</button>
         </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 flex-wrap mb-3">
+        {SOURCES.map(s => (
+          <button
+            key={s.key}
+            onClick={() => toggleSource(s.key)}
+            aria-pressed={sources[s.key]}
+            className={`flex items-center gap-1.5 text-xs font-medium rounded-lg px-2.5 py-1.5 border transition-colors ${
+              sources[s.key] ? 'bg-white border-gray-300 text-gray-800' : 'bg-gray-50 border-gray-200 text-gray-400'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${sources[s.key] ? s.dot : 'bg-gray-300'}`} />
+            <span className={sources[s.key] ? '' : 'line-through'}>{s.label}</span>
+            <span className="text-gray-400">{sourceCount[s.key]}</span>
+          </button>
+        ))}
+        {!sources.work && !sources.routine && (
+          <span className="text-[11px] text-gray-400">둘 다 꺼져 있어 일정이 보이지 않습니다</span>
+        )}
       </div>
 
       {searchOpen && (

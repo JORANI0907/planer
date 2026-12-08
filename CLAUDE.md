@@ -7,7 +7,7 @@
 
 ## 프로젝트 개요
 
-개인 라이프 플래닝 웹앱. 일별/주별/월별/분기별/10년 단위 계획, 마인드맵(Brain), 플로우맵(Kanban), 쇼핑 리스트, Telegram 아침/저녁 알림 통합.
+개인 라이프 플래닝 웹앱. 일별/주별/월별/분기별/10년 단위 계획, 마인드맵(Brain), 플로우맵(Kanban), 쇼핑 리스트.
 
 - **작업 디렉토리**: `C:\Users\user\BBK-Workspace\apps\플래너 앱 개발\planner-app`
 - **로컬 개발**: `npm run dev`
@@ -35,7 +35,6 @@
 ```
 planner-app/
 ├── app/
-│   ├── api/telegram/        # Telegram 웹훅 (morning/evening/webhook)
 │   ├── daily/ weekly/ monthly/ quarterly/ decade/
 │   ├── brain/               # 마인드맵 페이지
 │   ├── flowmap/             # 플로우맵 (Kanban) 페이지
@@ -53,7 +52,6 @@ planner-app/
     ├── supabase.ts          # Supabase 클라이언트
     ├── api.ts / brain-api.ts / shopping-api.ts
     ├── types.ts / brain-types.ts / shopping-types.ts
-    ├── telegram.ts
     └── flowmap-layout.ts
 ```
 
