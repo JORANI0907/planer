@@ -6,9 +6,10 @@ import { DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSe
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
 import { createPlanItem, updatePlanItem, deletePlanItem, getTasksForItem, getTasksForItems, createTask } from '@/lib/api'
 import { fetchControlPool, fetchCompletedHistory, dayKey, addDays, startOfToday } from '@/lib/control-api'
-import { TODO_PERIOD_KEY } from '@/lib/types'
+import { TODO_PERIOD_KEY, SCOPE_CONFIG, otherScope } from '@/lib/types'
 import type { PlanItem, PlanItemTask } from '@/lib/types'
 import { useUndo } from '@/lib/undo-stack'
+import { useScope } from '@/lib/scope'
 import { SortableRow } from '@/components/SubTaskPanel'
 import { TaskCard, type TaskActions, type Zone } from './TaskCard'
 
@@ -108,12 +109,24 @@ export function ControlBoard() {
   const [history, setHistory] = useState<PlanItem[] | null>(null)
   const [busy, setBusy] = useState(false)
   const { push: pushUndo } = useUndo()
+  // 개인/업무 저장소. 토글을 바꾸면 보드 전체가 그 저장소의 항목으로 다시 채워진다
+  const { scope, ready: scopeReady } = useScope()
+  const scopeLabel = SCOPE_CONFIG[scope].label
 
   const today = useMemo(() => dayKey(new Date(now)), [now])
 
+  // 저장소가 바뀌면 이전 저장소의 카드가 잠깐이라도 섞여 보이지 않도록 비우고 다시 불러온다
+  useEffect(() => {
+    setPool([])
+    setTasksByItem({})
+    setHistory(null)
+    setLoading(true)
+  }, [scope])
+
   const load = useCallback(async () => {
+    if (!scopeReady) return
     try {
-      const data = await fetchControlPool(today)
+      const data = await fetchControlPool(today, scope)
       setPool(data.items)
       setSchemaReady(data.schemaReady)
       // 세부 내용은 미리보기에만 쓰이므로 실패해도 보드 자체는 보여준다
@@ -129,7 +142,7 @@ export function ControlBoard() {
     } finally {
       setLoading(false)
     }
-  }, [today])
+  }, [today, scope, scopeReady])
 
   useEffect(() => { load() }, [load])
 
@@ -197,14 +210,17 @@ export function ControlBoard() {
   const patch = useCallback(async (id: string, updates: PlanUpdates) => {
     try {
       const updated = await updatePlanItem(id, updates)
-      setPool(prev => prev.map(i => i.id === id ? updated : i))
+      // 다른 저장소(개인⇄업무)로 옮겨진 항목은 이 화면에서 빠진다
+      setPool(prev => updated.scope && updated.scope !== scope
+        ? prev.filter(i => i.id !== id)
+        : prev.map(i => i.id === id ? updated : i))
       return updated
     } catch (err) {
       console.error('[control save]', err)
       setNotice('저장에 실패했습니다.')
       return null
     }
-  }, [])
+  }, [scope])
 
   const find = (id: string) => pool.find(i => i.id === id)
 
@@ -244,6 +260,20 @@ export function ControlBoard() {
       if (!schemaReady) { setNotice('결과 메모는 DB 업데이트 후 사용할 수 있습니다.'); return }
       patch(id, { result_note: note || null })
     },
+    moveScope: async (id) => {
+      const item = find(id)
+      if (!item) return
+      const target = otherScope(item.scope ?? scope)
+      const moved = await patch(id, { scope: target })
+      if (!moved) return
+      pushUndo({
+        label: `"${item.title}" → ${SCOPE_CONFIG[target].label}`,
+        restore: async () => {
+          await updatePlanItem(id, { scope: item.scope ?? scope })
+          await load()
+        },
+      })
+    },
     remove: async (id) => {
       const item = find(id)
       if (!item) return
@@ -266,6 +296,7 @@ export function ControlBoard() {
             scheduled_time: item.scheduled_time ?? null,
             routine_task_id: item.routine_task_id ?? null,
             strategy_node_id: item.strategy_node_id ?? null,
+            scope: item.scope ?? scope,
           })
           await Promise.all(tasks.map((t, idx) =>
             createTask(restored.id, t.title, idx, { due_date: t.due_date ?? null, due_time: t.due_time ?? null })))
@@ -288,6 +319,7 @@ export function ControlBoard() {
         period_key: toToday ? today : TODO_PERIOD_KEY,
         description: null, categories: [], status: 'pending', priority: 'medium',
         sort_order: siblings.reduce((m, i) => Math.max(m, i.sort_order + 1), 0),
+        scope,
       })
       setPool(prev => [...prev, item])
     } catch (err) {
@@ -347,7 +379,7 @@ export function ControlBoard() {
   const toggleHistory = async () => {
     if (history) { setHistory(null); return }
     try {
-      setHistory(await fetchCompletedHistory())
+      setHistory(await fetchCompletedHistory(scope))
     } catch {
       setNotice('완료 기록을 불러오지 못했습니다.')
     }
@@ -416,7 +448,7 @@ export function ControlBoard() {
                 value={newTitle}
                 onChange={e => setNewTitle(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleAdd() }}
-                placeholder={addTarget === 'today' ? '오늘 할 일 입력 후 Enter...' : '메모 입력 후 Enter...'}
+                placeholder={addTarget === 'today' ? `오늘 ${scopeLabel} 할 일 입력 후 Enter...` : `${scopeLabel} 메모 입력 후 Enter...`}
                 className="flex-1 min-w-0 text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-300"
               />
               <button
@@ -441,7 +473,7 @@ export function ControlBoard() {
           <div className="space-y-4">
             <Section title="오늘" count={groups.today.length}>
               {groups.today.length === 0
-                ? <Empty>오늘 예정된 일이 없습니다</Empty>
+                ? <Empty>오늘 예정된 {scopeLabel} 일이 없습니다</Empty>
                 : <SortableCards items={groups.today} {...sortableProps} />}
             </Section>
             {/* 밀린 일·다가오는 일은 "전"에서 보이지 않는다. 밀린 일은 "후"의 마감 정리로만 처리 */}
