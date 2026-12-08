@@ -10,6 +10,8 @@ import {
 } from '@/lib/calendar-utils'
 import type { PlanItem, PlanItemTask } from '@/lib/types'
 import { useUndo } from '@/lib/undo-stack'
+import { useScope } from '@/lib/scope'
+import { ScopeToggle } from '@/components/ScopeToggle'
 import { MonthView } from './MonthView'
 import { TimeGridView } from './TimeGridView'
 import { AgendaView, DayPanel } from './ListViews'
@@ -48,6 +50,14 @@ export function CalendarApp() {
   const [results, setResults] = useState<PlanItem[] | null>(null)
   const { push: pushUndo } = useUndo()
   const requestId = useRef(0)
+  // 개인/업무 저장소. 바꾸면 달력이 그 저장소의 일정으로 다시 채워진다
+  const { scope, ready: scopeReady } = useScope()
+
+  useEffect(() => {
+    setItems([])
+    setResults(null)
+    setLoading(true)
+  }, [scope])
 
   // 마지막으로 쓰던 보기 복원
   useEffect(() => {
@@ -73,9 +83,10 @@ export function CalendarApp() {
   const from = days[0], to = days[days.length - 1]
 
   const load = useCallback(async () => {
+    if (!scopeReady) return
     const id = ++requestId.current
     try {
-      const data = await fetchCalendarRange(from, to)
+      const data = await fetchCalendarRange(from, to, scope)
       if (id !== requestId.current) return
       setItems(data.items)
       setSchemaReady(data.schemaReady)
@@ -85,7 +96,7 @@ export function CalendarApp() {
     } finally {
       if (id === requestId.current) setLoading(false)
     }
-  }, [from, to])
+  }, [from, to, scope, scopeReady])
 
   useEffect(() => { load() }, [load])
 
@@ -163,9 +174,12 @@ export function CalendarApp() {
   const nextSortOrder = (day: string) =>
     items.filter(i => i.period_key === day).reduce((m, i) => Math.max(m, i.sort_order + 1), 0)
 
-  const createItem = async (values: Omit<EventValues, 'status' | 'categories'> & Partial<Pick<EventValues, 'status' | 'categories'>>) => {
+  const createItem = async (
+    values: Omit<EventValues, 'status' | 'categories' | 'scope'> & Partial<Pick<EventValues, 'status' | 'categories' | 'scope'>>,
+  ) => {
     const created = await createPlanItem(clean({
       level: 'daily',
+      scope: values.scope ?? scope,
       period_key: values.period_key,
       title: values.title,
       description: values.description ?? null,
@@ -177,7 +191,8 @@ export function CalendarApp() {
       end_date: values.end_date,
       end_time: values.end_time,
     }) as Parameters<typeof createPlanItem>[0])
-    setItems(prev => [...prev, created])
+    // 편집창에서 다른 저장소를 골라 만든 일정은 이 화면에 보이지 않는다
+    if ((created.scope ?? scope) === scope) setItems(prev => [...prev, created])
     return created
   }
 
@@ -196,7 +211,10 @@ export function CalendarApp() {
     if (!editor) return
     if (editor.item) {
       const saved = await updatePlanItem(editor.item.id, clean(values))
-      setItems(prev => prev.map(i => i.id === saved.id ? saved : i))
+      // 개인⇄업무로 옮긴 일정은 현재 달력에서 빠진다
+      setItems(prev => saved.scope && saved.scope !== scope
+        ? prev.filter(i => i.id !== saved.id)
+        : prev.map(i => i.id === saved.id ? saved : i))
     } else {
       await createItem(values)
     }
@@ -223,6 +241,7 @@ export function CalendarApp() {
           categories: item.categories, status: item.status, priority: item.priority, sort_order: item.sort_order,
           scheduled_time: item.scheduled_time ?? null, end_date: item.end_date ?? null, end_time: item.end_time ?? null,
           routine_task_id: item.routine_task_id ?? null, strategy_node_id: item.strategy_node_id ?? null,
+          scope: item.scope ?? scope,
         }) as Parameters<typeof createPlanItem>[0])
         await Promise.all(tasks.map((t, idx) => createTask(restored.id, t.title, idx)))
         await load()
@@ -241,10 +260,10 @@ export function CalendarApp() {
   useEffect(() => {
     if (!searchOpen || !query.trim()) { setResults(null); return }
     const timer = setTimeout(() => {
-      searchCalendarItems(query).then(setResults).catch(() => setResults([]))
+      searchCalendarItems(query, scope).then(setResults).catch(() => setResults([]))
     }, 300)
     return () => clearTimeout(timer)
-  }, [query, searchOpen])
+  }, [query, searchOpen, scope])
 
   const closeSearch = () => { setSearchOpen(false); setQuery(''); setResults(null) }
   const jumpTo = (item: PlanItem) => {
@@ -267,7 +286,8 @@ export function CalendarApp() {
           className="text-xs font-medium text-gray-600 border border-gray-200 rounded-lg px-2.5 py-1.5 hover:bg-gray-50"
         >오늘</button>
 
-        <div className="flex items-center gap-1.5 ml-auto">
+        <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+          <ScopeToggle />
           <div className="flex items-center bg-gray-100 rounded-lg p-0.5">
             {VIEWS.map(v => (
               <button
@@ -369,6 +389,7 @@ export function CalendarApp() {
           item={editor.item}
           initialDate={editor.date}
           initialTime={editor.time}
+          currentScope={scope}
           schemaReady={schemaReady}
           onSave={saveEditor}
           onDelete={editor.item ? () => deleteItem(editor.item!) : undefined}
