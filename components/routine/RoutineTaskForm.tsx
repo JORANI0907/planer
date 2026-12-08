@@ -18,6 +18,8 @@ interface RoutineTaskFormProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   initialData?: Partial<FormData>
+  // 새 과업의 기본 카테고리 — 현재 보고 있는 저장소(개인/업무)
+  defaultCategory?: RoutineCategory
   onSubmit: (data: FormData) => Promise<void>
   submitLabel?: string
 }
@@ -43,9 +45,9 @@ function formatDateKo(dateStr: string): string {
   return `${y}년 ${parseInt(m)}월 ${parseInt(d)}일`
 }
 
-export function RoutineTaskForm({ open, onOpenChange, initialData, onSubmit, submitLabel = '저장' }: RoutineTaskFormProps) {
+export function RoutineTaskForm({ open, onOpenChange, initialData, defaultCategory = '개인', onSubmit, submitLabel = '저장' }: RoutineTaskFormProps) {
   const [title, setTitle] = useState(initialData?.title ?? '')
-  const [category, setCategory] = useState<RoutineCategory>(initialData?.category ?? '개인')
+  const [category, setCategory] = useState<RoutineCategory>(initialData?.category ?? defaultCategory)
   const [scheduleType, setScheduleType] = useState<'weekly' | 'monthly'>(initialData?.schedule_type ?? 'weekly')
   const [weeklyDays, setWeeklyDays] = useState<number[]>(initialData?.weekly_days ?? [])
   const [monthlyDates, setMonthlyDates] = useState<number[]>(initialData?.monthly_dates ?? [])
