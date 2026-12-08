@@ -11,8 +11,9 @@ import {
 // 탭 2계열(전략축/일정축) 정리. 그룹 순서·라벨은 GROUP_ORDER/GROUP_LABELS 로 렌더.
 type NavGroup = 'home' | 'strategy' | 'schedule' | 'tools'
 const ALL_NAV_ITEMS: { href: string; label: string; icon: React.ReactNode; group: NavGroup }[] = [
-  // 업무현황 = 대시보드 + 메모장 통합 (전·중·후)
+  // 업무현황 = 대시보드 + 메모장 통합 (전·중·후). 필수과업은 그 바로 아래 (둘 다 개인/업무 전환 대상)
   { href: '/', label: '업무현황', icon: <Home size={20} />, group: 'home' },
+  { href: '/routine', label: '필수과업', icon: <RefreshCw size={20} />, group: 'home' },
   // 전략축: 큰그림(장기계획) → 세부전략(+실행항목)
   { href: '/decade', label: '장기계획', icon: <Rocket size={20} />, group: 'strategy' },
   { href: '/strategy', label: '세부전략', icon: <Target size={20} />, group: 'strategy' },
@@ -21,7 +22,6 @@ const ALL_NAV_ITEMS: { href: string; label: string; icon: React.ReactNode; group
   { href: '/flowmap-v2', label: '세부일정', icon: <Map size={20} />, group: 'schedule' },
   // 도구/독립
   { href: '/brain', label: '생각확장', icon: <Brain size={20} />, group: 'tools' },
-  { href: '/routine', label: '필수과업', icon: <RefreshCw size={20} />, group: 'tools' },
   { href: '/profile', label: '인적사항', icon: <User size={20} />, group: 'tools' },
   { href: '/shopping', label: '구입 목록', icon: <ShoppingCart size={20} />, group: 'tools' },
   { href: '/fitness', label: '운동 비서', icon: <Dumbbell size={20} />, group: 'tools' },
