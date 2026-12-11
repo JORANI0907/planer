@@ -6,7 +6,7 @@ import {
   useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import type { PlanItem } from '@/lib/types'
-import { DOW, diffDays, hm, layoutSegments, parseKey, toneOf, type Segment } from '@/lib/calendar-utils'
+import { DOW, diffDays, hm, labelOf, layoutSegments, parseKey, toneOf, type Segment } from '@/lib/calendar-utils'
 import { getHolidayName } from '@/lib/holidays'
 
 const LANE_H = 20 // 일정 한 줄 높이(px)
@@ -36,7 +36,7 @@ function EventChip({ seg, weekIdx, onOpen }: { seg: Segment; weekIdx: number; on
       }`}
     >
       {time && <span className="opacity-70 mr-0.5 hidden sm:inline">{time}</span>}
-      {item.title}
+      {labelOf(item)}
     </button>
   )
 }
@@ -172,7 +172,7 @@ export function MonthView({ weeks, monthKey, items, today, selectedDay, onSelect
       <DragOverlay dropAnimation={null}>
         {dragging && (
           <div className={`px-2 py-0.5 rounded text-[11px] font-medium shadow-lg max-w-[160px] truncate ${toneOf(dragging).chip}`}>
-            {dragging.title}
+            {labelOf(dragging)}
           </div>
         )}
       </DragOverlay>

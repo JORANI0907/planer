@@ -1,5 +1,7 @@
 import { supabase } from './supabase'
-import type { PlanItem, PlanScope } from './types'
+import type { PlanItem, PlanItemTask, PlanScope } from './types'
+import { hm, type CalendarItem } from './calendar-utils'
+import { parseTaskSchedule } from './task-schedule'
 
 export interface CalendarRange {
   items: PlanItem[]
@@ -39,4 +41,62 @@ export async function searchCalendarItems(query: string, scope: PlanScope, limit
     .limit(limit)
   if (error) throw error
   return data ?? []
+}
+
+// 업무현황의 세부 내용 중 from~to 에 날짜가 걸린 것을 캘린더 일정 모양으로 돌려준다.
+//   · 저장된 날짜(due_date)가 있으면 그것을, 없으면 업무현황과 같은 방식으로 글에서 읽은 날짜를 쓴다.
+//   · 완료한 업무에 딸린 세부 내용은 날짜를 직접 저장해 둔 것만 보여준다 (글에서 읽은 것은 계속 남아 지저분해짐).
+//   · scope 를 주면 그 저장소(개인/업무)에 속한 업무의 세부 내용만 돌려준다.
+export async function fetchCalendarSubTasks(from: string, to: string, today: string, scope?: PlanScope): Promise<CalendarItem[]> {
+  const [stored, loose] = await Promise.all([
+    supabase.from('plan_item_tasks').select('*').gte('due_date', from).lte('due_date', to).limit(2000),
+    supabase.from('plan_item_tasks').select('*').is('due_date', null).eq('is_completed', false).limit(5000),
+  ])
+  // due_date 컬럼이 없는 DB(db/2026-12-03_task_due.sql 미적용)에서는 세부일정 없이 진행
+  if (stored.error || loose.error) return []
+
+  const found: { task: PlanItemTask; date: string; time: string | null; parsed: boolean }[] = [
+    ...((stored.data ?? []) as PlanItemTask[]).map(task => ({ task, date: task.due_date!, time: hm(task.due_time), parsed: false })),
+    ...((loose.data ?? []) as PlanItemTask[]).flatMap(task => {
+      const s = parseTaskSchedule(task.title, today)
+      return s && s.date >= from && s.date <= to ? [{ task, date: s.date, time: s.time, parsed: true }] : []
+    }),
+  ]
+  if (found.length === 0) return []
+
+  const parentIds = [...new Set(found.map(f => f.task.plan_item_id))]
+  const parents = new Map<string, PlanItem>()
+  for (let i = 0; i < parentIds.length; i += 80) {
+    const { data, error } = await supabase.from('plan_items').select('*').in('id', parentIds.slice(i, i + 80))
+    if (error) throw error
+    for (const p of (data ?? []) as PlanItem[]) parents.set(p.id, p)
+  }
+
+  return found.flatMap(({ task, date, time, parsed }) => {
+    const parent = parents.get(task.plan_item_id)
+    if (!parent) return []
+    if (scope && (parent.scope ?? scope) !== scope) return []
+    if (parsed && parent.status === 'completed') return []
+    const item: CalendarItem = {
+      id: `task:${task.id}`,
+      level: 'daily',
+      period_key: date,
+      title: task.title,
+      description: null,
+      categories: parent.categories ?? [],
+      status: task.is_completed ? 'completed' : 'pending',
+      priority: 'medium',
+      sort_order: 1000 + task.sort_order,
+      parent_plan_item_id: null,
+      section_id: null,
+      routine_task_id: parent.routine_task_id ?? null,
+      scheduled_time: time,
+      end_date: null,
+      end_time: null,
+      created_at: task.created_at,
+      updated_at: task.created_at,
+      subTask: { task, parentId: parent.id, parentTitle: parent.title },
+    }
+    return [item]
+  })
 }

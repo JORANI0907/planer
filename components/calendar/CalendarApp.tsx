@@ -1,13 +1,16 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Plus, Search, X, AlertTriangle } from 'lucide-react'
-import { createPlanItem, updatePlanItem, deletePlanItem, getTasksForItem, createTask } from '@/lib/api'
-import { fetchCalendarRange, searchCalendarItems } from '@/lib/calendar-api'
+import Link from 'next/link'
+import { ChevronLeft, ChevronRight, Plus, Search, X, AlertTriangle, ArrowLeft } from 'lucide-react'
+import { createPlanItem, updatePlanItem, deletePlanItem, getTasksForItem, createTask, updateTask, deleteTask } from '@/lib/api'
+import { fetchCalendarRange, fetchCalendarSubTasks, searchCalendarItems } from '@/lib/calendar-api'
 import {
-  DOW, addDays, addMonths, fromMin, hm, monthWeeks, parseKey, parseQuickTitle, toKey, toMin, weekOf,
-  DEFAULT_DURATION_MIN, type CalView,
+  DOW, addDays, addMonths, fromMin, hm, monthWeeks, parseKey, parseQuickTitle, subTaskOf, toKey, toMin, weekOf,
+  DEFAULT_DURATION_MIN, type CalView, type CalendarItem,
 } from '@/lib/calendar-utils'
+import { todayKey } from '@/lib/task-schedule'
+import { SubTaskEditor, type SubTaskValues } from './SubTaskEditor'
 import type { PlanItem, PlanItemTask } from '@/lib/types'
 import { useUndo } from '@/lib/undo-stack'
 import { useScope } from '@/lib/scope'
@@ -47,7 +50,14 @@ export function CalendarApp() {
   const [view, setView] = useState<CalView>('month')
   const [cursor, setCursor] = useState(() => toKey(new Date()))
   const [selectedDay, setSelectedDay] = useState<string>(() => toKey(new Date()))
-  const [allItems, setItems] = useState<PlanItem[]>([])
+  const [planItems, setItems] = useState<PlanItem[]>([])
+  // 업무현황 세부 내용 중 날짜가 있는 것 (세부일정)
+  const [subItems, setSubItems] = useState<CalendarItem[]>([])
+  const allItems = useMemo<PlanItem[]>(() => [...planItems, ...subItems], [planItems, subItems])
+  const [subEditor, setSubEditor] = useState<CalendarItem | null>(null)
+  // 분할 보기 안에 들어가 있을 때는 돌아가기 버튼을 숨긴다
+  const [embedded, setEmbedded] = useState(false)
+  useEffect(() => { setEmbedded(new URLSearchParams(window.location.search).get('embed') === '1') }, [])
   const [sources, setSources] = useState<Record<Source, boolean>>({ work: true, routine: true })
   const [schemaReady, setSchemaReady] = useState(true)
   const [loading, setLoading] = useState(true)
@@ -122,9 +132,17 @@ export function CalendarApp() {
     if (!scopeReady) return
     const id = ++requestId.current
     try {
-      const data = await fetchCalendarRange(from, to, scope)
+      const [data, subs] = await Promise.all([
+        fetchCalendarRange(from, to, scope),
+        // 세부일정을 못 읽어도 메인 일정은 보여준다
+        fetchCalendarSubTasks(from, to, todayKey(), scope).catch(err => {
+          console.error('[calendar subtasks]', err)
+          return [] as CalendarItem[]
+        }),
+      ])
       if (id !== requestId.current) return
       setItems(data.items)
+      setSubItems(subs)
       setSchemaReady(data.schemaReady)
     } catch (err) {
       console.error('[calendar load]', err)
@@ -178,6 +196,28 @@ export function CalendarApp() {
   }, [schemaReady])
 
   const patch = useCallback(async (item: PlanItem, updates: PlanUpdates) => {
+    // 세부일정은 plan_item_tasks 에 저장한다 (날짜·시간·완료만 바뀜)
+    const sub = subTaskOf(item)
+    if (sub) {
+      const next = {
+        due_date: updates.period_key ?? item.period_key,
+        due_time: (updates.scheduled_time !== undefined ? updates.scheduled_time : item.scheduled_time) ?? null,
+        is_completed: updates.status ? updates.status === 'completed' : sub.task.is_completed,
+      }
+      setSubItems(prev => prev.map(i => i.id === item.id ? {
+        ...i, period_key: next.due_date, scheduled_time: next.due_time,
+        status: next.is_completed ? 'completed' : 'pending',
+      } : i))
+      try {
+        const saved = await updateTask(sub.task.id, next)
+        setSubItems(prev => prev.map(i => i.id === item.id ? { ...i, subTask: { ...sub, task: saved } } : i))
+      } catch (err) {
+        console.error('[calendar subtask save]', err)
+        setNotice('저장에 실패해 원래대로 되돌렸습니다.')
+        load()
+      }
+      return
+    }
     const payload = clean(updates)
     setItems(prev => prev.map(i => i.id === item.id ? { ...i, ...payload } as PlanItem : i))
     try {
@@ -289,7 +329,45 @@ export function CalendarApp() {
     patch(item, { status: item.status === 'completed' ? 'pending' : 'completed' })
   }
 
-  const openItem = (item: PlanItem) => setEditor({ item, date: item.period_key, time: null })
+  const openItem = (item: PlanItem) => {
+    if (subTaskOf(item)) setSubEditor(item as CalendarItem)
+    else setEditor({ item, date: item.period_key, time: null })
+  }
+
+  // ─── 세부일정 저장·삭제 ─────────────────────────────────
+  const saveSub = async (values: SubTaskValues) => {
+    const sub = subEditor?.subTask
+    if (!sub) return
+    await updateTask(sub.task.id, {
+      title: values.title, due_date: values.date, due_time: values.time, is_completed: values.done,
+    })
+    if (values.date) setSelectedDay(values.date)
+    setSubEditor(null)
+    await load()
+  }
+
+  const deleteSub = async () => {
+    const sub = subEditor?.subTask
+    if (!subEditor || !sub) return
+    const snapshot = subEditor
+    try {
+      await deleteTask(sub.task.id)
+    } catch {
+      setNotice('삭제에 실패했습니다.')
+      return
+    }
+    setSubItems(prev => prev.filter(i => i.id !== snapshot.id))
+    setSubEditor(null)
+    pushUndo({
+      label: `"${snapshot.title}" 삭제됨`,
+      restore: async () => {
+        await createTask(sub.parentId, snapshot.title, sub.task.sort_order, {
+          due_date: snapshot.period_key, due_time: snapshot.scheduled_time ?? null,
+        })
+        await load()
+      },
+    })
+  }
   const openNew = (date: string, time: string | null = null) => setEditor({ item: null, date, time })
 
   // ─── 검색 ───────────────────────────────────────────────
@@ -313,6 +391,15 @@ export function CalendarApp() {
 
   return (
     <div className="max-w-7xl mx-auto">
+      {!embedded && (
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 mb-3 px-3 py-1.5 rounded-xl text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 transition-all"
+        >
+          <ArrowLeft size={15} />
+          <span>업무현황</span>
+        </Link>
+      )}
       <div className="flex items-center gap-1 flex-wrap mb-3">
         <button onClick={() => step(-1)} className={navBtn} title="이전"><ChevronLeft size={18} /></button>
         <button onClick={() => step(1)} className={navBtn} title="다음"><ChevronRight size={18} /></button>
@@ -450,6 +537,17 @@ export function CalendarApp() {
           onSave={saveEditor}
           onDelete={editor.item ? () => deleteItem(editor.item!) : undefined}
           onClose={() => setEditor(null)}
+        />
+      )}
+
+      {subEditor?.subTask && (
+        <SubTaskEditor
+          key={subEditor.id}
+          item={subEditor}
+          sub={subEditor.subTask}
+          onSave={saveSub}
+          onDelete={deleteSub}
+          onClose={() => setSubEditor(null)}
         />
       )}
     </div>

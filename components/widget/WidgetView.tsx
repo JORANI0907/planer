@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Plus, RefreshCw } from 'lucide-react'
-import { createPlanItem, updatePlanItem } from '@/lib/api'
-import { fetchCalendarRange } from '@/lib/calendar-api'
+import { createPlanItem, updatePlanItem, updateTask } from '@/lib/api'
+import { fetchCalendarRange, fetchCalendarSubTasks } from '@/lib/calendar-api'
+import { todayKey } from '@/lib/task-schedule'
 import {
-  DOW, addMonths, coversDay, hm, isMultiDay, itemsOnDay, monthWeeks, parseKey, parseQuickTitle, toKey, toneOf,
+  DOW, addMonths, coversDay, hm, isMultiDay, itemsOnDay, labelOf, monthWeeks, parseKey, parseQuickTitle, subTaskOf, toKey, toneOf,
 } from '@/lib/calendar-utils'
 import { getHolidayName } from '@/lib/holidays'
 import { useScope } from '@/lib/scope'
@@ -39,9 +40,13 @@ export function WidgetView() {
     if (!scopeReady) return
     const id = ++requestId.current
     try {
-      const data = await fetchCalendarRange(from, to, scope)
+      // 업무현황 세부일정도 함께 (못 읽으면 메인 일정만)
+      const [data, subs] = await Promise.all([
+        fetchCalendarRange(from, to, scope),
+        fetchCalendarSubTasks(from, to, todayKey(), scope).catch(() => []),
+      ])
       if (id !== requestId.current) return
-      setItems(data.items)
+      setItems([...data.items, ...subs])
       setFailed(false)
     } catch {
       if (id === requestId.current) setFailed(true)
@@ -70,6 +75,11 @@ export function WidgetView() {
     const status = item.status === 'completed' ? 'pending' : 'completed'
     setItems(prev => prev.map(i => i.id === item.id ? { ...i, status } : i))
     try {
+      const sub = subTaskOf(item)
+      if (sub) {
+        await updateTask(sub.task.id, { is_completed: status === 'completed' })
+        return
+      }
       const saved = await updatePlanItem(item.id, { status })
       setItems(prev => prev.map(i => i.id === item.id ? saved : i))
     } catch {
@@ -178,7 +188,7 @@ export function WidgetView() {
                 </span>
                 <span className={`flex-shrink-0 mt-1.5 w-2 h-2 rounded-full ${toneOf(item).dot}`} />
                 <span className={`flex-1 min-w-0 text-sm leading-snug break-words ${done ? 'line-through text-gray-400' : 'text-gray-800'}`}>
-                  {item.title}
+                  {labelOf(item)}
                   {item.status === 'in_progress' && <span className="ml-1.5 text-[10px] font-semibold text-blue-600">진행중</span>}
                 </span>
                 {(time || isMultiDay(item)) && (

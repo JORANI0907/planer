@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Plus, Check } from 'lucide-react'
 import type { PlanItem } from '@/lib/types'
-import { DOW, hm, isMultiDay, itemEnd, itemsOnDay, parseKey, toneOf } from '@/lib/calendar-utils'
+import { DOW, hm, isMultiDay, itemEnd, itemsOnDay, parseKey, subTaskOf, toneOf } from '@/lib/calendar-utils'
 import { getHolidayName } from '@/lib/holidays'
 
 function dayLabel(key: string): string {
@@ -24,6 +24,7 @@ export function EventRow({ item, onOpen, onToggleDone }: {
   const done = item.status === 'completed'
   const tone = toneOf(item)
   const time = hm(item.scheduled_time)
+  const sub = subTaskOf(item)
   return (
     <div className="flex items-start gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer" onClick={() => onOpen(item)}>
       <button
@@ -44,6 +45,7 @@ export function EventRow({ item, onOpen, onToggleDone }: {
             time ? `${time}${item.end_time ? `–${hm(item.end_time)}` : ''}` : null,
             item.status === 'in_progress' ? '진행중' : item.status === 'on_hold' ? '보류' : null,
             item.routine_task_id ? '필수과업' : null,
+            sub ? `세부일정 · ${sub.parentTitle.split('\n')[0]}` : null,
           ].filter(Boolean).join(' · ')}
         </p>
       </div>

@@ -1,6 +1,8 @@
 import { supabase } from '@/lib/supabase'
 import { isValidWidgetToken } from '@/lib/widget-token'
 import type { PlanItem } from '@/lib/types'
+import { fetchCalendarSubTasks } from '@/lib/calendar-api'
+import { subTaskOf } from '@/lib/calendar-utils'
 
 // 캘린더 구독(ICS) 주소 — 구글/삼성/애플 캘린더에 "URL로 추가"해서 기본 캘린더 위젯으로 본다.
 // GET /api/calendar/feed?t=<비밀 키>
@@ -58,7 +60,8 @@ function addHour(hm: string): string {
 function toEvent(item: PlanItem, stamp: string): string[] {
   const endDate = item.end_date && item.end_date > item.period_key ? item.end_date : item.period_key
   const start = item.scheduled_time?.slice(0, 5) ?? null
-  const lines = ['BEGIN:VEVENT', `UID:${item.id}@jdh-planner`, `DTSTAMP:${stamp}`]
+  const sub = subTaskOf(item)
+  const lines = ['BEGIN:VEVENT', `UID:${item.id.replace(':', '-')}@jdh-planner`, `DTSTAMP:${stamp}`]
 
   if (start) {
     const end = item.end_time?.slice(0, 5) ?? addHour(start)
@@ -72,7 +75,7 @@ function toEvent(item: PlanItem, stamp: string): string[] {
 
   const done = item.status === 'completed'
   lines.push(`SUMMARY:${escapeText(`${done ? '✅ ' : ''}${item.title}`)}`)
-  const note = [item.result_note, item.description && !/<[a-z][\s\S]*>/i.test(item.description) ? item.description : null]
+  const note = [sub ? `업무현황 · ${sub.parentTitle}` : null, item.result_note, item.description && !/<[a-z][\s\S]*>/i.test(item.description) ? item.description : null]
     .filter(Boolean).join('\n')
   if (note) lines.push(`DESCRIPTION:${escapeText(note)}`)
   lines.push('TRANSP:TRANSPARENT', 'END:VEVENT')
@@ -98,6 +101,9 @@ export async function GET(req: Request) {
   }
   if (error) return new Response('Failed to load', { status: 500 })
 
+  // 업무현황 세부 내용 중 날짜가 있는 것도 일정으로 내보낸다 (못 읽으면 메인 일정만)
+  const subs = await fetchCalendarSubTasks(from, to, kstKey(0)).catch(() => [])
+
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
   const lines = [
     'BEGIN:VCALENDAR',
@@ -118,7 +124,7 @@ export async function GET(req: Request) {
     'TZNAME:KST',
     'END:STANDARD',
     'END:VTIMEZONE',
-    ...((data ?? []) as PlanItem[]).flatMap(item => toEvent(item, stamp)),
+    ...[...((data ?? []) as PlanItem[]), ...subs].flatMap(item => toEvent(item, stamp)),
     'END:VCALENDAR',
   ]
 

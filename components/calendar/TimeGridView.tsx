@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { DndContext, PointerSensor, TouchSensor, useDraggable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import type { PlanItem } from '@/lib/types'
 import {
-  DOW, coversDay, fromMin, hm, isTimed, layoutSegments, layoutTimed, parseKey, toneOf,
+  DOW, coversDay, fromMin, hm, isTimed, labelOf, layoutSegments, layoutTimed, parseKey, toneOf,
   type Segment, type TimedBox,
 } from '@/lib/calendar-utils'
 import { getHolidayName } from '@/lib/holidays'
@@ -36,7 +36,7 @@ function AllDayChip({ seg, onOpen }: { seg: Segment; onOpen: (item: PlanItem) =>
         isDragging ? 'shadow-lg' : ''
       }`}
     >
-      {item.title}
+      {labelOf(item)}
     </button>
   )
 }
@@ -67,7 +67,7 @@ function TimedEvent({ box, onOpen }: { box: TimedBox; onOpen: (item: PlanItem) =
       } ${isDragging ? 'shadow-xl opacity-90' : ''}`}
     >
       <p className={`text-[11px] font-semibold leading-tight break-words ${item.status === 'completed' ? 'line-through' : ''}`}>
-        {item.title}
+        {labelOf(item)}
       </p>
       {height >= 34 && (
         <p className="text-[10px] opacity-70 leading-tight">

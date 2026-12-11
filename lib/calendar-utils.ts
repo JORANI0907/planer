@@ -1,4 +1,4 @@
-import type { PlanItem } from './types'
+import type { PlanItem, PlanItemTask } from './types'
 
 export type CalView = 'month' | 'week' | 'day' | 'agenda'
 
@@ -222,4 +222,19 @@ export function parseQuickTitle(raw: string): { title: string; time: string | nu
   const h = Number(m[1]), min = Number(m[2] ?? m[3] ?? 0)
   if (h > 23 || min > 59) return { title: text, time: null }
   return { title: m[4].trim(), time: `${pad(h)}:${pad(min)}` }
+}
+
+// ─── 세부일정(업무현황 세부 내용) ─────────────────────────────
+// 업무현황 카드 안의 세부 내용 중 날짜가 있는 것은 캘린더에 일정처럼 올린다.
+// 화면 컴포넌트는 PlanItem 모양으로 그대로 그리고, subTask 가 있으면 세부일정으로 취급한다.
+export interface SubTaskRef { task: PlanItemTask; parentId: string; parentTitle: string }
+export type CalendarItem = PlanItem & { subTask?: SubTaskRef }
+
+export function subTaskOf(item: PlanItem): SubTaskRef | undefined {
+  return (item as CalendarItem).subTask
+}
+
+// 달력 칸에 적는 이름 — 세부일정은 앞에 ↳ 를 붙여 구분
+export function labelOf(item: PlanItem): string {
+  return subTaskOf(item) ? `↳ ${item.title}` : item.title
 }
