@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  PLANNER_TABLES, checkProxyRequest, extractEmbedNames, isAllowedProfile, isSameSiteWrite,
+  PLANNER_TABLES, checkProxyRequest, extractEmbedNames, forwardQuery, isAllowedProfile, isSameSiteWrite,
 } from '../lib/planner-tables.ts'
 
 const check = (table, method = 'GET', query = '', widget = false) =>
@@ -107,4 +107,18 @@ test('쓰기는 같은 사이트에서 온 것만', () => {
   assert.equal(isSameSiteWrite({ ...base, method: 'POST', origin: 'null' }), false)
   assert.equal(isSameSiteWrite({ method: 'POST', host: 'a.com', origin: null, secFetchSite: null }), true)
   assert.equal(isSameSiteWrite({ ...base, method: 'GET', origin: 'https://evil.example.com', secFetchSite: 'cross-site' }), true)
+})
+
+test("';' 로 숨긴 쿼리는 위로 갈 때 값 안에 묶인다", () => {
+  for (const raw of ['limit=1;select=id,strategy_nodes(id)', ';select=*,customers(*)', 'id=not.is.null;select=*,customers(*)', 'limit=1;order=customers(name)']) {
+    const out = forwardQuery(new URLSearchParams(raw))
+    assert.equal(out.includes(';'), false, out)
+    assert.equal(/[?&]select=/.test(out), false, out)
+    assert.equal(/[?&]order=/.test(out), false, out)
+  }
+  assert.equal(forwardQuery(new URLSearchParams('')), '')
+  // 정상 쿼리는 뜻이 그대로다
+  const q = 'select=*,life_goals(*)&or=(period_key.eq.2026,period_key.like.2026-%25)&order=sort_order.asc&created_at=gte.2026-01-01T00:00:00%2B09:00'
+  const back = new URLSearchParams(forwardQuery(new URLSearchParams(q)).slice(1))
+  assert.deepEqual([...back], [...new URLSearchParams(q)])
 })

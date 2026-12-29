@@ -158,3 +158,11 @@ export function isSameSiteWrite(opts: {
   }
   return true
 }
+
+// 위로 보낼 쿼리 문자열. 검사한 URLSearchParams 를 다시 적는다.
+// PostgREST 는 '&' 뿐 아니라 ';' 로도 쿼리를 나누므로 원문을 그대로 넘기면
+// 'limit=1;select=*,customers(*)' 처럼 검사를 건너뛴 쿼리가 실행된다. 다시 적으면 ';' 가 %3B 가 된다.
+export function forwardQuery(params: URLSearchParams): string {
+  const s = params.toString()
+  return s ? `?${s}` : ''
+}

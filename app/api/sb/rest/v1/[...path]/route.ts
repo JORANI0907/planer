@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { SESSION_COOKIE, authState, verifySessionCookie } from '@/lib/session'
 import { isValidWidgetToken } from '@/lib/widget-token'
-import { checkProxyRequest, isAllowedProfile, isSameSiteWrite } from '@/lib/planner-tables'
+import { checkProxyRequest, forwardQuery, isAllowedProfile, isSameSiteWrite } from '@/lib/planner-tables'
 import { getServiceConfig } from '@/lib/supabase-server'
 
 // 플래너의 서버 통로. 브라우저의 Supabase 요청(/rest/v1/...)을 여기로 받아 service_role 로 대신 보낸다.
@@ -55,7 +55,8 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     return json(403, 'public 스키마만 쓸 수 있습니다.')
   }
 
-  const search = req.nextUrl.search
+  // 원문 쿼리를 그대로 넘기지 않는다. 검사한 값을 다시 적어 보낸다(';' 로 숨긴 쿼리 차단).
+  const search = forwardQuery(req.nextUrl.searchParams)
   const verdict = checkProxyRequest({ path, method, query: req.nextUrl.searchParams, widget })
   if (!verdict.ok) return json(verdict.status, verdict.reason)
 
