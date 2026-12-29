@@ -1,9 +1,4 @@
-import { createClient } from '@supabase/supabase-js'
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
+import { supabaseServer } from '@/lib/supabase-server'
 
 type SetRow = { exercise_name: string; weight_kg: number; reps: number; created_at: string; session_id: string }
 type SessionRow = { date: string; split_name: string | null; is_completed: boolean; duration_min: number | null }
@@ -32,6 +27,7 @@ function kstDate(offsetDays = 0): string {
 }
 
 export async function buildContext(): Promise<string> {
+  const supabase = supabaseServer()
   const twoWeeksAgo = kstDate(-14)
   const threeDaysAgo = kstDate(-3)
   const today = kstDate()

@@ -12,6 +12,8 @@ export async function middleware(req: NextRequest) {
     pathname.startsWith('/api/slack') ||
     // 캘린더 구독 주소: 라우트가 주소의 비밀 키를 직접 검사한다
     pathname.startsWith('/api/calendar/feed') ||
+    // 서버 통로: 라우트가 서명 쿠키 또는 위젯 열쇠를 직접 검사한다 (쿠키 없는 위젯 요청이 로그인으로 돌려보내지면 안 됨)
+    pathname.startsWith('/api/sb') ||
     pathname.startsWith('/_next') ||
     pathname.startsWith('/favicon') ||
     pathname === '/manifest.webmanifest' ||

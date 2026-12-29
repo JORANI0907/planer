@@ -1,10 +1,5 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-)
+import { supabaseServer } from '@/lib/supabase-server'
 
 function getKSTDateKey(offsetDays = 0): string {
   const now = new Date()
@@ -27,7 +22,8 @@ const priorityEmoji = (p: string) => p === 'high' ? 'ðŸ”´' : p === 'medium' ? 'ð
 
 export async function GET(req: Request) {
   const auth = req.headers.get('authorization')
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  const secret = (process.env.CRON_SECRET ?? '').trim()
+  if (!secret || auth !== `Bearer ${secret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -38,7 +34,7 @@ export async function GET(req: Request) {
 
   const dateKeys = [0, 1, 2].map(offset => getKSTDateKey(offset))
 
-  const { data: items, error } = await supabase
+  const { data: items, error } = await supabaseServer()
     .from('plan_items')
     .select('title, status, scheduled_time, priority, period_key')
     .eq('level', 'daily')

@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { isValidWidgetToken } from '@/lib/widget-token'
 import type { PlanItem } from '@/lib/types'
 import { fetchCalendarSubTasks } from '@/lib/calendar-api'
@@ -89,6 +89,7 @@ export async function GET(req: Request) {
   }
 
   const from = kstKey(-PAST_DAYS), to = kstKey(FUTURE_DAYS)
+  const supabase = supabaseServer()
   let { data, error } = await supabase.from('plan_items').select('*')
     .eq('level', 'daily').lte('period_key', to)
     .or(`period_key.gte.${from},end_date.gte.${from}`)
@@ -102,7 +103,7 @@ export async function GET(req: Request) {
   if (error) return new Response('Failed to load', { status: 500 })
 
   // 업무현황 세부 내용 중 날짜가 있는 것도 일정으로 내보낸다 (못 읽으면 메인 일정만)
-  const subs = await fetchCalendarSubTasks(from, to, kstKey(0)).catch(() => [])
+  const subs = await fetchCalendarSubTasks(from, to, kstKey(0), undefined, supabase).catch(() => [])
 
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
   const lines = [
