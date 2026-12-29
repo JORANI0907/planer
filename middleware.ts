@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { isValidWidgetToken } from '@/lib/widget-token'
-
-const COOKIE = 'planner_auth'
+import { SESSION_COOKIE, authState, verifySessionCookie } from '@/lib/session'
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
@@ -25,10 +24,11 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next()
   }
 
-  const validPass = (process.env.AUTH_PASS ?? '').replace(/^["']|["']$/g, '').trim()
-  if (!validPass) return NextResponse.next()
+  // 로컬 개발에서 비밀번호를 안 정했을 때만 연다. 운영에서 설정이 빠졌으면 열지 않고 로그인으로 보낸다(로그인 라우트가 500 으로 알림)
+  const state = authState()
+  if (state === 'open') return NextResponse.next()
 
-  if (req.cookies.get(COOKIE)?.value === '1') {
+  if (state === 'ok' && await verifySessionCookie(req.cookies.get(SESSION_COOKIE)?.value)) {
     return NextResponse.next()
   }
 
